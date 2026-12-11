@@ -27,4 +27,6 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Gaya penulisan CAM:** FANUC `G00/G01/M03`, nol di depan, tanpa spasi (`G01X10.Y10.F800.`), blok skip `/`, komentar `(MSG,..)`. SIEMENS `T="NAMA"` (dipetakan ke nomor sesuai urutan), `CR=` radius busur, `X=AC(..)`/`X=IC(..)`, `I=AC(..) J=AC(..)` (pusat busur absolut). Prosedur Siemens yang belum didukung (mis. `HOLES1`, `POCKET3`) dilewati dengan peringatan jelas.
 
+**Kode lanjutan FANUC:** `G54.1 Pn` (offset benda kerja tambahan 1–48, diisi lewat `G10 L20 Pn X Y Z`), `G52` (geser koordinat lokal), `G92`/`G92.1` (set dan batalkan nol program di titik sekarang), `G68`/`G69` (rotasi koordinat di G17 dengan pusat `X Y` dan sudut `R`, termasuk pusat busur), `G73` (bor peck cepat), `G66`/`G67` (panggil makro modal setelah tiap gerakan, argumen dari blok G66 dan blok gerakan), `G43.4/G43.5` (diperlakukan seperti `G43`, ada catatan), `G05`/`G05.1`/`G08` (diterima, tidak berpengaruh pada geometri), blok skip `/` dan `/1` (dianggap mati sehingga baris dijalankan). Belum didukung: `G87` (bor belakang, karena Z-map tidak bisa memodelkan pemotongan dari bawah) dan `G51`/`G50` (skala).
+
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.

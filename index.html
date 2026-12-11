@@ -341,7 +341,8 @@ function parseProgram(src, dialect) {
   const warn = msg => { if (warns.length < 200) warns.push({ line: ln, msg }); };
   const st = { x: HOME.x, y: HOME.y, z: HOME.z, abs: true, motion: 0, feed: 0, perRev: false, rpm: 0, spin: false,
     tool: 1, pend: null, r98: true, cycle: null, mcall: null, inch: false, ended: false, comp: 0, wcs: 54, lenOn: false, hn: 0, plane: 17,
-    chk: true, pre: new Set(), preDone: false, inCyc: false, sawEnd: false };
+    chk: true, pre: new Set(), preDone: false, inCyc: false, sawEnd: false,
+    shift: { x: 0, y: 0, z: 0 }, g92: { x: 0, y: 0, z: 0 }, rot: null, g66: null };
   // Pemeriksa gaya post: catatan terkumpul per jenis (id) dengan jumlah kejadian dan baris pertama
   const lint = [], lintIdx = {};
   const lintAdd = (lvl, id, msg) => {
@@ -413,10 +414,10 @@ function parseProgram(src, dialect) {
       while (depth > o.zE + 1e-9) {
         const prev = depth;
         depth = Math.max(o.zE, depth - step);
-        if (!first) lin('rapid', st.x, st.y, Math.min(o.zR, prev + o.clr));
+        if (!first && !o.chip) lin('rapid', st.x, st.y, Math.min(o.zR, prev + o.clr));
         lin('feed', st.x, st.y, depth, f);
         first = false;
-        if (depth > o.zE + 1e-9) lin('rapid', st.x, st.y, o.zR);
+        if (depth > o.zE + 1e-9) lin('rapid', st.x, st.y, o.chip ? Math.min(o.zR, depth + o.clr) : o.zR);
         step = Math.max(0.5, step - o.degr);
       }
     }
@@ -435,10 +436,11 @@ function parseProgram(src, dialect) {
     const zE = st.abs ? c.Z + offZ : zR + c.Z;
     lin('rapid', tx, ty, st.z);
     let peck = 0;
-    if (c.g === 83) { peck = c.Q || 0; if (!(peck > 0)) warn('G83 butuh Q > 0, dijalankan sebagai G81'); }
+    if (c.g === 83 || c.g === 73) { peck = c.Q || 0; if (!(peck > 0)) warn('G' + c.g + ' butuh Q > 0, dijalankan sebagai G81'); }
     const dw = [82, 84, 74, 76, 88, 89].indexOf(c.g) >= 0 ? (c.P || 0) / 1000 : 0;
     const o = { zR, zS: zR, zE, peck, first: peck, degr: 0, dwell: dw, zRet: st.r98 ? c.init : zR, clr: 1 };
     if ([84, 74, 85, 89, 76].indexOf(c.g) >= 0) o.outFeed = true;
+    if (c.g === 73) o.chip = true;                      // G73: tarik pendek tiap peck, tanpa keluar penuh
     if (c.g === 76) { o.shift = c.Q || 0; if (!(o.shift > 0)) warn('G76 butuh Q (pergeseran) > 0'); }
     if ((c.g === 84 || c.g === 74) && !st.perRev && !(st.rpm > 0)) warn('Tapping butuh putaran spindel (S)');
     drill(o, feedNow());
@@ -482,9 +484,9 @@ function parseProgram(src, dialect) {
   // Siemens: panjang pahat aktif otomatis setelah pahat dipilih.
   const curOff = g53 => {
     if (g53) return { x: 0, y: 0, z: 0 };
-    const w = wcsT[st.wcs] || { x: 0, y: 0, z: 0 }, T = TOOLS[st.tool];
+    const w = wcsT[st.wcs] || (wcsT[st.wcs] = { x: 0, y: 0, z: 0 }), T = TOOLS[st.tool], sh = st.shift, g9 = st.g92;
     const on = dialect === 'siemens' ? true : st.lenOn, hn = dialect === 'siemens' ? st.tool : st.hn;
-    return { x: w.x, y: w.y, z: w.z - (T ? T.L : 0) + (on ? (hT[hn] || 0) : 0) };
+    return { x: w.x + sh.x + g9.x, y: w.y + sh.y + g9.y, z: w.z + sh.z + g9.z - (T ? T.L : 0) + (on ? (hT[hn] || 0) : 0) };
   };
 
   const TWO_PI = Math.PI * 2;
@@ -707,7 +709,7 @@ function parseProgram(src, dialect) {
     if (dialect === 'fanuc') t = t.replace(/\([^)]*\)/g, ' ');
     const sc = t.indexOf(';'); if (sc >= 0) t = t.slice(0, sc);
     t = t.trim().toUpperCase();
-    if (t[0] === '/') t = t.slice(1).trim();
+    t = t.replace(/^\/\d?\s*/, '');                      // blok skip (saklar blok skip dianggap mati)
     return t;
   };
   const labels = {}, progs = {};
@@ -946,6 +948,15 @@ function parseProgram(src, dialect) {
       callProg(Math.round(pw[1]), lw ? Math.max(1, Math.round(lw[1])) : 1, nl);
       continue;
     }
+    if (dialect === 'fanuc' && words.some(w => w[0] === 'G' && Math.round(w[1] * 10) === 660)) {        // G66: panggil makro modal
+      const pw = words.find(w => w[0] === 'P');
+      if (!pw) { warn('G66 butuh alamat P (nomor program)'); continue; }
+      const nl = {};
+      for (const [c, v] of words) if (MACRO_ARG[c] !== undefined) nl[MACRO_ARG[c]] = v;
+      st.g66 = { num: Math.round(pw[1]), nl, depth: frames.length };
+      continue;
+    }
+    if (dialect === 'fanuc' && words.some(w => w[0] === 'G' && Math.round(w[1] * 10) === 670)) { st.g66 = null; continue; }
     for (const [c, v] of words) {
       if (c === 'G') g.push(Math.round(v * 10) / 10);
       else if (c === 'M') m.push(Math.round(v));
@@ -957,7 +968,7 @@ function parseProgram(src, dialect) {
       else warn('Alamat ' + c + ' diabaikan');
     }
     const has = k => k in ax;
-    let scale = st.inch ? 25.4 : 1, gMotion = false, home = false, dwell = false, cyc = false, newComp = 0, cancelReq0 = false, g10 = false, g53 = false;
+    let scale = st.inch ? 25.4 : 1, gMotion = false, home = false, dwell = false, cyc = false, newComp = 0, cancelReq0 = false, g10 = false, g53 = false, g52 = false, g92 = false, g92c = false, g68 = false, g69 = false;
 
     for (const gv of g) {
       st.pre.add(gv);
@@ -969,7 +980,8 @@ function parseProgram(src, dialect) {
         case 21: st.inch = false; scale = 1; break;
         case 28: home = true; break;
         case 40: cancelReq0 = true; break;
-        case 43:
+        case 43: case 43.4: case 43.5:
+          if (gv !== 43) lintAdd('rendah', 'tcp', 'G43.4/G43.5 (TCP) diperlakukan seperti G43; kompensasi sumbu putar tidak dimodelkan.');
           st.lenOn = true;
           if (has('H')) { st.hn = Math.round(ax.H); if (!(st.hn in hT)) warn('G43 H' + st.hn + ': offset panjang tidak ada di tabel, dipakai 0'); }
           else warn('G43 tanpa alamat H');
@@ -977,12 +989,21 @@ function parseProgram(src, dialect) {
         case 49: st.lenOn = false; break;
         case 53: g53 = true; break;
         case 54: case 55: case 56: case 57: case 58: case 59: st.wcs = gv; break;
-        case 54.1: warn('G54.1 belum didukung, dipakai offset benda kerja yang aktif'); break;
+        case 54.1:
+          if (has('P')) { st.wcs = 'E' + Math.round(ax.P); delete ax.P; } else warn('G54.1 butuh alamat P (nomor offset 1–48)');
+          break;
+        case 52: g52 = true; break;
+        case 92: g92 = true; break;
+        case 92.1: g92c = true; break;
+        case 68: g68 = true; break;
+        case 69: g69 = true; break;
+        case 5: case 5.1: case 5.2: case 8: break;                // mode kontur kecepatan tinggi / pengatur akselerasi: tidak berpengaruh pada geometri
+        case 87: warn('G87 (bor belakang) belum didukung: Z-map tidak bisa memodelkan pemotongan dari bawah, baris dilewati'); break;
         case 61: case 64: case 450: case 451: break;
         case 41: case 42: newComp = gv; break;
         case 10: g10 = true; break;
         case 80: st.cycle = null; break;
-        case 81: case 82: case 83: case 84: case 74: case 85: case 86: case 88: case 89: case 76:
+        case 81: case 82: case 83: case 73: case 84: case 74: case 85: case 86: case 88: case 89: case 76:
           if (st.comp) { warn('Siklus bor tidak bisa dipakai bersama kompensasi radius, kompensasi dibatalkan'); compFlush(); st.comp = 0; }
           st.cycle = { g: gv, init: st.z }; cyc = true; break;
         case 90: st.abs = true; break;
@@ -1029,8 +1050,8 @@ function parseProgram(src, dialect) {
     }
     if (g10) {
       const L = has('L') ? Math.round(ax.L) : -1, Pn = has('P') ? Math.round(ax.P) : -1;
-      if (L === 2 && Pn >= 1 && Pn <= 6) {                       // G10 L2 Pn X Y Z: set offset benda kerja
-        const w = wcsT[53 + Pn];
+      if ((L === 2 && Pn >= 1 && Pn <= 6) || (L === 20 && Pn >= 1 && Pn <= 48)) {           // G10 L2 / L20 Pn X Y Z: set offset benda kerja
+        const w = wcsT[L === 2 ? 53 + Pn : 'E' + Pn] || (wcsT['E' + Pn] = { x: 0, y: 0, z: 0 });
         for (const k of ['X', 'Y', 'Z']) if (has(k)) w[k.toLowerCase()] = (st.abs ? 0 : w[k.toLowerCase()]) + ax[k] * scale;
       } else if (L >= 10 && L <= 13 && Pn >= 0 && has('R')) {
         const Rv = ax.R * scale;
@@ -1044,15 +1065,47 @@ function parseProgram(src, dialect) {
     const cancelReq = cancelReq0 && !!st.comp;
     const base = () => st.comp ? cmp.cp : st;
     const off = curOff(g53); offZ = off.z;
+    // G52 / G92 / G68 / G69: pengaturan koordinat, tanpa gerakan
+    const rotW = (px, py) => { const r = st.rot; if (!r) return { x: px, y: py }; const dx = px - r.cx, dy = py - r.cy; return { x: r.cx + dx * r.c - dy * r.s, y: r.cy + dx * r.s + dy * r.c }; };
+    const rotInv = (wx, wy) => { const r = st.rot; if (!r) return { x: wx, y: wy }; const dx = wx - r.cx, dy = wy - r.cy; return { x: r.cx + dx * r.c + dy * r.s, y: r.cy - dx * r.s + dy * r.c }; };
+    const progPos = () => rotInv(base().x - off.x, base().y - off.y);
+    if (g52) { for (const k of ['X', 'Y', 'Z']) if (has(k)) st.shift[k.toLowerCase()] = ax[k] * scale; }
+    if (g92) {
+      for (const k of ['X', 'Y', 'Z']) if (has(k)) { const q = k.toLowerCase(); st.g92[q] = st[q] - ax[k] * scale - (off[q] - st.g92[q]); }
+      if (st.rot) warn('G92 saat G68 aktif: hasilnya tidak dimodelkan dengan benar');
+    }
+    if (g92c) st.g92 = { x: 0, y: 0, z: 0 };
+    if (g68) {
+      if (st.plane !== 17) warn('G68 hanya didukung di bidang G17');
+      else {
+        const cp = progPos(), th = (has('R') ? ax.R : 0) * Math.PI / 180;
+        const cx = has('X') ? (st.abs ? ax.X * scale : cp.x + ax.X * scale) : cp.x, cy = has('Y') ? (st.abs ? ax.Y * scale : cp.y + ax.Y * scale) : cp.y;
+        if (st.rot) warn('G68 saat G68 sudah aktif: rotasi lama diganti');
+        st.rot = { cx, cy, c: Math.cos(th), s: Math.sin(th), deg: th * 180 / Math.PI };
+      }
+    }
+    if (g69) st.rot = null;
+    const noMotion = g52 || g92 || g92c || g68 || g69;
+    const pickXY = () => {                                                                // dengan rotasi koordinat G68
+      const cp = progPos();
+      const px = has('X') ? (st.abs ? ax.X * scale : cp.x + ax.X * scale) : cp.x, py = has('Y') ? (st.abs ? ax.Y * scale : cp.y + ax.Y * scale) : cp.y;
+      const w = rotW(px, py); return { x: w.x + off.x, y: w.y + off.y };
+    };
     const pick = k => {
-      const q = k.toLowerCase(); if (!has(k)) return base()[q];
+      const q = k.toLowerCase();
+      if (st.rot && (k === 'X' || k === 'Y') && (has('X') || has('Y'))) return pickXY()[q];
+      if (!has(k)) return base()[q];
       const absK = blockAC[k] ? true : blockIC[k] ? false : st.abs;                       // Siemens: X=AC(..) / X=IC(..)
       return absK ? ax[k] * scale + off[q] : base()[q] + ax[k] * scale;
     };
+    if (st.rot && (has('I') || has('J')) && !blockAC.I && !blockAC.J) {                   // pusat busur ikut diputar
+      const i0 = (ax.I || 0), j0 = (ax.J || 0);
+      ax.I = i0 * st.rot.c - j0 * st.rot.s; ax.J = i0 * st.rot.s + j0 * st.rot.c;
+    }
     for (const [Lt, q] of [['I', 'x'], ['J', 'y'], ['K', 'z']]) if (blockAC[Lt] && has(Lt)) ax[Lt] = (ax[Lt] * scale + off[q] - base()[q]) / scale;   // I=AC(..): pusat busur absolut
     const hasXY = has('X') || has('Y'), hasXYZ = hasXY || has('Z');
 
-    if (g10) { /* pengaturan data: tanpa gerakan */
+    if (g10 || noMotion) { /* pengaturan data: tanpa gerakan */
     } else if (home) {
       if (st.comp) { warn('G28 saat kompensasi radius aktif: kompensasi dibatalkan'); compFlush(); st.comp = 0; }
       const all = !hasXYZ;
@@ -1082,6 +1135,11 @@ function parseProgram(src, dialect) {
       if (st.spin) lintAdd('rendah', 'm5end', 'Program berakhir (M30/M2) dengan spindel masih hidup.');
       st.sawEnd = true;
       evt('end', 0); st.ended = true;
+    }
+    if (st.g66 && hasXYZ && !home && !g10 && !noMotion && !callM && frames.length === st.g66.depth) {      // G66: panggil makro setelah gerakan
+      const nl = Object.assign({}, st.g66.nl);
+      for (const [c, v] of words) if (MACRO_ARG[c] !== undefined && 'GMNOP'.indexOf(c) < 0) nl[MACRO_ARG[c]] = v;
+      callProg(st.g66.num, 1, nl);
     }
     if (callM) {
       if (!has('P')) warn('M98 butuh alamat P (nomor subprogram)');
@@ -1257,6 +1315,19 @@ function genSieCam() {
     'N50 G0 X-60 Y0 S6000 M3', 'N60 Z5', 'N70 G1 Z-2 F300', 'N80 G41 X-40 Y0 F800', 'N90 G2 X-30 Y10 CR=10', 'N100 G3 X-20 Y20 I=AC(-20) J=AC(10)',
     'N110 G1 X=IC(30)', 'N120 G1 Y=AC(0)', 'N130 G40 G1 X-60', 'N140 G0 Z50 M5', 'N150 M30'].join('\n');
 }
+function genAdv() {
+  return ['%', 'O7001 (UJI KODE LANJUT: G10 L20, G54.1, G73, G92, G66, G68)', '(T1 D=10. ENDMILL / T3 D=6. BOR)', 'G21 G17 G40 G49 G80 G90 G54',
+    'G10 L20 P1 X30. Y-30. Z0.', 'M5', 'G91 G28 Z0.', 'G90', 'T3 M6', 'S3000 M3',
+    '(--- G54.1 P1 + G73 PECK CEPAT: DUNIA X30 Y-30 ---)', 'G54.1 P1', 'G0 X0. Y0.', 'G43 H3 Z30.', 'G0 Z5.',
+    'G98 G73 X0. Y0. Z-12. R2. Q4. F200.', 'X10.', 'G80',
+    '(--- G92: NOL PROGRAM DIGESER KE TITIK SAAT INI ---)', 'G54', 'G0 Z30.', 'G0 X-30. Y30.', 'G92 X0. Y0.', 'G0 Z5.',
+    'G98 G81 X0. Y0. Z-8. R2. F200.', 'X10.', 'G80', 'G92.1',
+    '(--- G66: MAKRO MODAL DIPANGGIL SETELAH TIAP GERAKAN ---)', 'G0 Z30.', 'G66 P9500 Z-6.', 'G0 X0. Y40.', 'G0 X20. Y40.', 'G67',
+    'G0 Z30.', 'M5', 'G91 G28 Z0.', 'G90',
+    '(--- G68: KOTAK 20X20 DIPUTAR 30 DERAJAT ---)', 'T1 M6', 'S8000 M3', 'G68 X0. Y0. R30.', 'G0 X-10. Y-10.', 'G43 H1 Z30.', 'G0 Z5.',
+    'G1 Z-1. F300', 'G1 X10. F600', 'Y10.', 'X-10.', 'Y-10.', 'G0 Z5.', 'G69', 'G0 Z30.', 'M5', 'G91 G28 Z0.', 'G90', 'M30',
+    'O9500 (MAKRO LUBANG: X Y Z DARI G66)', 'G0 X#24 Y#25', 'G1 Z#26 F200', 'G0 Z5.', 'M99', '%'].join('\n');
+}
 const SAMPLES = [
   { id: 'f-full', label: 'FANUC · Demo lengkap (facing, kantong, bor G83, 3D)', dialect: 'fanuc', text: () => genDemo('fanuc', true) },
   { id: 'f-fast', label: 'FANUC · Demo cepat (tanpa permukaan 3D)', dialect: 'fanuc', text: () => genDemo('fanuc', false) },
@@ -1268,6 +1339,7 @@ const SAMPLES = [
   { id: 'f-cyc', label: 'FANUC · Siklus G84 G85 G89 G76 + busur G18', dialect: 'fanuc', text: genCyc },
   { id: 'f-camb', label: 'FANUC · Gaya CAMWorks (G00/G01, M03, tanpa spasi)', dialect: 'fanuc', text: genCamB },
   { id: 's-cam', label: 'SIEMENS · Gaya CAM (T=nama, CR=, AC/IC)', dialect: 'siemens', text: genSieCam },
+  { id: 'f-adv', label: 'FANUC · G54.1, G92, G73, G66, G68', dialect: 'fanuc', text: genAdv },
   { id: 'f-malarm', label: 'FANUC · Macro B: alarm #3000', dialect: 'fanuc', text: () => ['%', 'O2002 (UJI ALARM MAKRO #3000: Z POSITIF)', 'G21 G17 G40 G49 G80 G90 G54',
     'T3 M6', 'G0 G90 G54 X0. Y0. S3000 M3', 'G43 H3 Z30.', 'G65 P9001 X10. Y10. Z5.', 'M30'].concat(macroSub(), ['%']).join('\n') },
   { id: 'f-alarm', label: 'FANUC · Uji alarm (G0 menabrak material)', dialect: 'fanuc', text: () => [
@@ -1933,7 +2005,7 @@ $('file').addEventListener('change', e => {
   }; r.readAsText(f); e.target.value = '';
 });
 function renderCodes() {
-  const base = 'G0 G1 G2 G3 G4 G10 G17 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54–G59 G80 G81 G82 G83 G84 G85 G86 G88 G89 G74 G76 G18 G19 G90 G91 G90.1 G91.1 G94 G95 G98 G99 M0 M2 M3 M4 M5 M6 M8 M9 M30 S F T'.split(' ');
+  const base = 'G0 G1 G2 G3 G4 G10 G17 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54–G59 G80 G81 G82 G83 G73 G84 G85 G86 G88 G89 G74 G76 G18 G19 G52 G54.1 G68 G69 G92 G66 G67 G90 G91 G90.1 G91.1 G94 G95 G98 G99 M0 M2 M3 M4 M5 M6 M8 M9 M30 S F T'.split(' ');
   const sie = ['MCALL', 'CYCLE81', 'CYCLE82', 'CYCLE83', 'CYCLE84', 'CYCLE85', 'N…', 'G450', 'G451'];
   const mac = ['#n=', 'IF GOTO', 'IF THEN', 'WHILE DO END', 'G65', 'M98', 'M99', 'SIN COS TAN', 'ATAN ASIN ACOS', 'SQRT ABS', 'ROUND FIX FUP', 'LN EXP', 'EQ NE GT LT GE LE', 'AND OR XOR MOD', '#3000'];
   const list = $('dialect').value === 'siemens' ? base.filter(c => !/^G8[123]|G98|G99/.test(c)).concat(sie) : base.concat(mac);
