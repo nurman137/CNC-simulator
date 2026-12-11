@@ -854,6 +854,7 @@ function parseProgram(src, dialect) {
     if (!f) { st.ended = true; return; }
     if (f.reps > 0) { f.reps--; pc = f.start; return; }
     frames.pop(); locals = f.locals; pc = f.ret;
+    if (f.saved) for (const k in f.saved) { if (f.saved[k] === undefined) sv.delete(k); else sv.set(k, f.saved[k]); }
   };
   const afterEnd = (n, from) => {
     for (let i = from + 1; i < lines.length; i++) {
@@ -861,6 +862,292 @@ function parseProgram(src, dialect) {
       const m = t.match(/^END\s*(\d+)$/); if (m && +m[1] === n) return i + 1;
     }
     warn('END ' + n + ' tidak ditemukan'); return lines.length;
+  };
+
+  // ---------- SIEMENS lanjutan: R-parameter, variabel, alur program, subprogram, TRANS/ROT, POCKET3/4, HOLES1/2 ----------
+  const sv = new Map();                                              // R0..R299 dan variabel bernama (DEF)
+  const subs = {}, slabels = {};
+  const sEval = (src, start) => {
+    let i = start || 0;
+    const ws = () => { while (i < src.length && (src[i] === ' ' || src[i] === '\t')) i++; };
+    const kw = w => { ws(); if (src.startsWith(w, i) && !/[A-Z0-9_]/.test(src[i + w.length] || '')) { i += w.length; return true; } return false; };
+    const D = Math.PI / 180;
+    const prim = () => {
+      ws(); const c = src[i];
+      if (c === '(') { i++; const v = orx(); ws(); if (src[i] !== ')') throw new Error('tanda ) hilang'); i++; return v; }
+      if ((c >= '0' && c <= '9') || c === '.') { const m = /^(?:\d+\.?\d*|\.\d+)(?:E[-+]?\d+)?/.exec(src.slice(i)); i += m[0].length; return parseFloat(m[0]); }
+      const m = /^[A-Z_][A-Z0-9_]*/.exec(src.slice(i));
+      if (m) {
+        const name = m[0]; i += name.length; ws();
+        if (src[i] === '(') {
+          i++; const a = []; ws();
+          if (src[i] !== ')') for (;;) { a.push(orx()); ws(); if (src[i] === ',') { i++; continue; } break; }
+          ws(); if (src[i] !== ')') throw new Error('tanda ) hilang'); i++;
+          switch (name) {
+            case 'SIN': return Math.sin(a[0] * D); case 'COS': return Math.cos(a[0] * D); case 'TAN': return Math.tan(a[0] * D);
+            case 'ASIN': return Math.asin(a[0]) / D; case 'ACOS': return Math.acos(a[0]) / D; case 'ATAN2': return Math.atan2(a[0], a[1]) / D;
+            case 'SQRT': if (a[0] < 0) throw new Error('SQRT bilangan negatif'); return Math.sqrt(a[0]);
+            case 'ABS': return Math.abs(a[0]); case 'TRUNC': return Math.trunc(a[0]); case 'ROUND': return Math.round(a[0]);
+            case 'POT': return a[0] * a[0]; case 'EXP': return Math.exp(a[0]); case 'LN': return Math.log(a[0]);
+            default: throw new Error('fungsi ' + name + ' tidak dikenal');
+          }
+        }
+        return sv.get(name) || 0;
+      }
+      throw new Error('karakter tak terduga "' + (c || 'akhir baris') + '"');
+    };
+    const un = () => { ws(); if (src[i] === '-') { i++; return -un(); } if (src[i] === '+') { i++; return un(); } if (kw('NOT')) return un() ? 0 : 1; return prim(); };
+    const mulx = () => {
+      let a = un();
+      for (;;) {
+        ws();
+        if (src[i] === '*') { i++; a *= un(); }
+        else if (src[i] === '/') { i++; const b = un(); if (b === 0) throw new Error('pembagian dengan nol'); a /= b; }
+        else if (kw('MOD')) { const b = un(); if (b === 0) throw new Error('MOD dengan nol'); a = a % b; }
+        else if (kw('DIV')) { const b = un(); if (b === 0) throw new Error('DIV dengan nol'); a = Math.trunc(a / b); }
+        else return a;
+      }
+    };
+    const addx = () => {
+      let a = mulx();
+      for (;;) { ws(); if (src[i] === '+') { i++; a += mulx(); } else if (src[i] === '-') { i++; a -= mulx(); } else return a; }
+    };
+    const cmp = () => {
+      let a = addx();
+      for (;;) {
+        ws(); const b2 = src.substr(i, 2);
+        let op = b2 === '==' || b2 === '<>' || b2 === '<=' || b2 === '>=' ? b2 : (src[i] === '<' || src[i] === '>') ? src[i] : null;
+        if (!op) return a;
+        i += op.length; const b = addx(), eq = Math.abs(a - b) < 1e-9;
+        a = ((op === '==' && eq) || (op === '<>' && !eq) || (op === '<' && a < b && !eq) || (op === '>' && a > b && !eq) || (op === '<=' && (a < b || eq)) || (op === '>=' && (a > b || eq))) ? 1 : 0;
+      }
+    };
+    const andx = () => { let a = cmp(); while (kw('AND')) { const b = cmp(); a = (a && b) ? 1 : 0; } return a; };
+    const orx = () => { let a = andx(); for (;;) { if (kw('OR')) { const b = andx(); a = (a || b) ? 1 : 0; } else if (kw('XOR')) { const b = andx(); a = ((a !== 0) !== (b !== 0)) ? 1 : 0; } else return a; } };
+    const v = orx();
+    return { v, i };
+  };
+  const sNum = (t, whole) => {                                         // nilai ekspresi Siemens, NaN bila kosong
+    t = String(t).trim(); if (t === '') return NaN;
+    try { const r = sEval(t, 0); if (whole !== false && t.slice(r.i).trim()) throw new Error('sisa teks "' + t.slice(r.i).trim() + '"'); return r.v; }
+    catch (e) { warn('Ekspresi: ' + e.message); return NaN; }
+  };
+  const splitArgs = txt => { const out = []; let d = 0, cur = ''; for (const ch of txt) { if (ch === '(') d++; if (ch === ')') d--; if (ch === ',' && d === 0) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
+  // ekspresi pada alamat: X=R1+10, F=R3*2, X=AC(R1), CR=.., RPL=..  ->  X<nilai>
+  const sieExpand = s => {
+    let out = '', i = 0;
+    while (i < s.length) {
+      const prev = i === 0 ? ' ' : s[i - 1];
+      if (!/[A-Z0-9_.]/.test(prev)) {
+        const m = /^([A-Z]|CR|RPL)\s*=\s*/.exec(s.slice(i));
+        if (m && s[i + m[0].length] !== '"') {
+          try {
+            let j = i + m[0].length;
+            const ac = /^(AC|IC)\s*\(/.exec(s.slice(j));
+            if (ac && m[1].length === 1) {
+              const r = sEval(s, j + ac[0].length); let k = r.i; while (s[k] === ' ') k++;
+              if (s[k] !== ')') throw new Error('tanda ) hilang');
+              out += m[1] + '=' + ac[1] + '(' + r.v + ')'; i = k + 1; continue;
+            }
+            const r = sEval(s, j);
+            out += (m[1] === 'CR' ? 'R' : m[1]) + (m[1] === 'RPL' ? '=' : '') + r.v; i = r.i; continue;
+          } catch (e) { warn('Ekspresi: ' + e.message); }
+        }
+      }
+      out += s[i]; i++;
+    }
+    return out;
+  };
+  const scanMatch = (from, open, close, alt) => {                      // cari penutup blok bersarang
+    let d = 0;
+    for (let k = from + 1; k < lines.length; k++) {
+      const t = clean(lines[k]).replace(/^(?:N\d+\s*)?(?:[A-Z_][A-Z0-9_]*:\s*)?/, '');
+      if (open(t)) d++;
+      else if (close(t)) { if (d === 0) return k; d--; }
+      else if (alt && d === 0 && alt(t)) return k;
+    }
+    return -1;
+  };
+  lines.forEach((raw, k) => {
+    const t = clean(raw).replace(/^N\d+\s*/, '');
+    let m = t.match(/^([A-Z_][A-Z0-9_]*):/); if (m && !(m[1] in slabels)) slabels[m[1]] = k;
+    m = t.match(/^PROC\s+([A-Z_][A-Z0-9_]*)\s*(?:\((.*)\))?/);
+    if (m) subs[m[1]] = { line: k, params: (m[2] || '').split(',').map(p => (p.trim().split(/\s+/).pop() || '')).filter(Boolean) };
+  });
+  const gotoName = nm => {
+    nm = nm.trim(); const mn = /^N(\d+)$/.exec(nm);
+    if (mn) return gotoLabel(+mn[1]);
+    if (nm in slabels) pc = slabels[nm]; else warn('Label ' + nm + ' tidak ditemukan');
+  };
+  const callSub = (name, reps, args) => {
+    const sb = subs[name]; if (!sb) { warn('Subprogram ' + name + ' tidak ditemukan di file ini (tulis dengan PROC ' + name + ')'); return; }
+    if (frames.length >= 12) { warn('Pemanggilan subprogram terlalu dalam (maks 12)'); return; }
+    const saved = {}; sb.params.forEach((pn, k) => { saved[pn] = sv.get(pn); sv.set(pn, Number.isFinite(args[k]) ? args[k] : 0); });
+    frames.push({ ret: pc, locals, reps: reps - 1, start: sb.line + 1, saved });
+    pc = sb.line + 1;
+  };
+  const posList = (name, a) => {                                       // posisi lubang HOLES1 / HOLES2 (koordinat kerja)
+    const out = [], num = Math.max(0, Math.round(a[5] || 0));
+    if (name === 'HOLES1') {
+      const x0 = a[0] || 0, y0 = a[1] || 0, ang = (a[2] || 0) * Math.PI / 180, f = a[3] || 0, d = a[4] || 0;
+      for (let k = 0; k < num; k++) out.push([x0 + (f + k * d) * Math.cos(ang), y0 + (f + k * d) * Math.sin(ang)]);
+    } else {
+      const cx = a[0] || 0, cy = a[1] || 0, R = a[2] || 0, a0 = a[3] || 0, inc = Number.isFinite(a[4]) && a[4] !== 0 ? a[4] : (num ? 360 / num : 0);
+      for (let k = 0; k < num; k++) { const t = (a0 + k * inc) * Math.PI / 180; out.push([cx + R * Math.cos(t), cy + R * Math.sin(t)]); }
+    }
+    return out;
+  };
+  // POCKET3 (persegi panjang) dan POCKET4 (lingkaran): pengasaran cincin konsentris dari luar ke dalam, finishing tepi
+  const sPocket = (name, a) => {
+    const g = (k, d) => Number.isFinite(a[k]) ? a[k] : d, o = curOff(false); offZ = o.z;
+    const rect = name === 'POCKET3';
+    const rtp = g(0, NaN) + offZ, rfp = g(1, 0) + offZ, sd = g(2, 0);
+    let dp = g(3, NaN) + offZ; const dpr = g(4, NaN);
+    if (!Number.isFinite(dp)) dp = Number.isFinite(dpr) ? rfp - Math.abs(dpr) : NaN;
+    if (!Number.isFinite(rtp) || !Number.isFinite(dp)) { warn(name + ': RTP dan kedalaman (DP/DPR) harus diisi'); return; }
+    const L = rect ? g(5, 0) : 0, W = rect ? g(6, 0) : 0, crad = rect ? g(7, 0) : 0, PR = rect ? 0 : g(5, 0);
+    const cx = g(rect ? 8 : 6, 0) + o.x, cy = g(rect ? 9 : 7, 0) + o.y;
+    const iM = rect ? 11 : 8, mid = Math.abs(g(iM, 0)) || 2, fal = Math.abs(g(iM + 1, 0));
+    const ffp = g(iM + 3, NaN), ffd = g(iM + 4, NaN), cdir = g(iM + 5, 0), vari = Math.round(g(iM + 6, 1)) % 10;
+    if (rect && g(10, 0) !== 0) warn(name + ': sudut STA dilewati, kantong tidak diputar');
+    const T = TOOLS[st.tool] || TOOLS[1], r = T.d / 2, step = Math.max(0.3, 0.7 * T.d);
+    const sMax = rect ? Math.min(L, W) / 2 : PR;
+    if (!(sMax > r + fal)) { warn(name + ': kantong terlalu kecil untuk pahat T' + st.tool + ' (Ø' + T.d + ')'); return; }
+    const fPl = Number.isFinite(ffp) && ffp > 0 ? ffp : feedNow(), fRing = Number.isFinite(ffd) && ffd > 0 ? ffd : feedNow();
+    const ring = s => {                                                // titik jalur pusat pahat, berlawanan jarum jam, mulai di bawah tengah
+      const P = [];
+      if (rect) {
+        const hx = Math.max(0, L / 2 - s), hy = Math.max(0, W / 2 - s), cr = Math.max(0, Math.min(crad - s, hx, hy));
+        P.push([cx, cy - hy], [cx + hx - cr, cy - hy]);
+        const corner = (ccx, ccy, a0) => { const n = Math.max(2, Math.ceil((Math.PI / 2) / stepAng(cr))); for (let k = 1; k <= n; k++) { const t = a0 + (Math.PI / 2) * k / n; P.push([ccx + cr * Math.cos(t), ccy + cr * Math.sin(t)]); } };
+        if (cr > 0.05) corner(cx + hx - cr, cy - hy + cr, -Math.PI / 2); else P.push([cx + hx, cy - hy]);
+        P.push([cx + hx, cy + hy - cr]);
+        if (cr > 0.05) corner(cx + hx - cr, cy + hy - cr, 0); else P.push([cx + hx, cy + hy]);
+        P.push([cx - hx + cr, cy + hy]);
+        if (cr > 0.05) corner(cx - hx + cr, cy + hy - cr, Math.PI / 2); else P.push([cx - hx, cy + hy]);
+        P.push([cx - hx, cy - hy + cr]);
+        if (cr > 0.05) corner(cx - hx + cr, cy - hy + cr, Math.PI); else P.push([cx - hx, cy - hy]);
+        P.push([cx, cy - hy]);
+      } else {
+        const R = Math.max(0.01, PR - s), n = Math.max(8, Math.ceil(TWO_PI / stepAng(R)));
+        for (let k = 0; k <= n; k++) { const t = -Math.PI / 2 + TWO_PI * k / n; P.push([cx + R * Math.cos(t), cy + R * Math.sin(t)]); }
+      }
+      return cdir === 1 ? P.reverse() : P;
+    };
+    const zR = rfp + sd, levels = []; let zc = rfp;
+    while (zc > dp + 1e-9) { zc = Math.max(dp, zc - mid); levels.push(zc); }
+    if (!levels.length) { warn(name + ': kedalaman harus di bawah bidang referensi'); return; }
+    const rough = vari !== 2 && vari !== 3, finish = fal > 0 ? vari !== 1 : false;
+    const sFirst = r + (rough ? fal : 0), sList = [];
+    if (rough) { for (let s = r + fal; s < sMax - 1e-6; s += step) sList.push(s); const last = sList[sList.length - 1]; if (sMax - last > step * 0.45) sList.push(sMax - 1e-3); }
+    st.inCyc = true;
+    if (st.z < rtp - 1e-9) lin('rapid', st.x, st.y, rtp);
+    let zPrev = rfp;
+    levels.forEach((zl, li) => {
+      if (rough) {
+        const p0 = ring(sList[0])[0];
+        lin('rapid', p0[0], p0[1], st.z < zR ? zR : st.z); if (st.z > zR + 1e-9) lin('rapid', st.x, st.y, zR);
+        if (li > 0) lin('rapid', st.x, st.y, zPrev + 0.5);
+        lin('feed', st.x, st.y, zl, fPl);
+        sList.forEach((s, k) => { const P = ring(s); if (k > 0) lin('feed', P[0][0], P[0][1], zl, fRing); for (let q = 1; q < P.length; q++) lin('feed', P[q][0], P[q][1], zl, fRing); });
+        lin('rapid', st.x, st.y, zR);
+      }
+      zPrev = zl;
+    });
+    if (finish || (!rough)) {                                          // finishing tepi di kedalaman akhir
+      const zl = levels[levels.length - 1], P = ring(r);
+      lin('rapid', cx, cy, zR); lin('rapid', cx, cy, Math.min(zR, zl + 0.5));
+      lin('feed', cx, cy, zl, fPl); lin('feed', P[0][0], P[0][1], zl, fRing);
+      for (let q = 1; q < P.length; q++) lin('feed', P[q][0], P[q][1], zl, fRing);
+      lin('feed', cx, cy, zl, fRing); lin('rapid', cx, cy, zR);
+    }
+    lin('rapid', st.x, st.y, rtp);
+    st.inCyc = false;
+  };
+  // Pernyataan Siemens tingkat blok. Mengembalikan null bila baris sudah ditangani, atau teks yang masih harus diurai sebagai blok G-code.
+  const sieStmt = s => {
+    s = s.replace(/^[A-Z_][A-Z0-9_]*:\s*/, '');
+    if (!s) return null;
+    let mm;
+    if (/^PROC\b/.test(s)) { if (frames.length) doReturn(); else pc = lines.length; return null; }
+    if ((mm = s.match(/^DEF\s+(?:REAL|INT|BOOL|CHAR|STRING)\s*(?:\[[^\]]*\])?\s+(.*)$/))) {
+      for (const it of splitArgs(mm[1])) { const q = it.match(/^\s*([A-Z_][A-Z0-9_]*)\s*(?:=\s*(.*))?$/); if (q) sv.set(q[1], q[2] !== undefined ? (sNum(q[2]) || 0) : 0); }
+      return null;
+    }
+    if (/^(?:STOPRE|MSG\b|SETAL\b|\$)/.test(s)) {
+      if ((mm = s.match(/^SETAL\s*\(\s*(\d+)/))) evt('alarm', 0, { msg: 'SETAL(' + mm[1] + ') pada baris ' + (ln + 1) });
+      return null;
+    }
+    if (/^(?:RET|M17)$/.test(s)) { doReturn(); return null; }
+    if ((mm = s.match(/^IF\s+(.+?)\s+(GOTOF|GOTOB|GOTOC|GOTO)\s+(\S+)$/))) { if (sNum(mm[1])) gotoName(mm[3]); return null; }
+    if ((mm = s.match(/^(GOTOF|GOTOB|GOTOC|GOTO)\s+(\S+)$/))) { gotoName(mm[2]); return null; }
+    if ((mm = s.match(/^IF\s+(.+)$/))) {
+      if (!sNum(mm[1])) {
+        const k = scanMatch(ln, t => /^IF\s/.test(t) && !/\b(?:GOTOF|GOTOB|GOTOC|GOTO)\s/.test(t), t => /^ENDIF$/.test(t), t => /^ELSE$/.test(t));
+        if (k < 0) warn('IF tanpa ENDIF'); else pc = k + 1;
+      }
+      return null;
+    }
+    if (/^ELSE$/.test(s)) { const k = scanMatch(ln, t => /^IF\s/.test(t) && !/\b(?:GOTOF|GOTOB|GOTOC|GOTO)\s/.test(t), t => /^ENDIF$/.test(t)); pc = k < 0 ? pc : k + 1; return null; }
+    if (/^ENDIF$/.test(s)) return null;
+    if ((mm = s.match(/^WHILE\s+(.+)$/))) {
+      const top = loops[loops.length - 1], again = top && top.line === ln && top.w;
+      if (sNum(mm[1])) { if (!again) loops.push({ line: ln, w: true }); }
+      else { if (again) loops.pop(); const k = scanMatch(ln, t => /^WHILE\s/.test(t), t => /^ENDWHILE$/.test(t)); if (k < 0) warn('WHILE tanpa ENDWHILE'); else pc = k + 1; }
+      return null;
+    }
+    if (/^ENDWHILE$/.test(s)) { const top = loops[loops.length - 1]; if (!top || !top.w) warn('ENDWHILE tanpa WHILE'); else pc = top.line; return null; }
+    if ((mm = s.match(/^FOR\s+([A-Z_][A-Z0-9_]*)\s*=\s*(.+?)\s+TO\s+(.+)$/))) {
+      const a = sNum(mm[2]), b = sNum(mm[3]);
+      if (a > b) { const k = scanMatch(ln, t => /^FOR\s/.test(t), t => /^ENDFOR$/.test(t)); if (k < 0) warn('FOR tanpa ENDFOR'); else pc = k + 1; }
+      else { sv.set(mm[1], a); loops.push({ line: ln, f: true, v: mm[1], end: b }); }
+      return null;
+    }
+    if (/^ENDFOR$/.test(s)) {
+      const top = loops[loops.length - 1]; if (!top || !top.f) { warn('ENDFOR tanpa FOR'); return null; }
+      const nv = (sv.get(top.v) || 0) + 1; sv.set(top.v, nv);
+      if (nv <= top.end + 1e-9) pc = top.line + 1; else loops.pop();
+      return null;
+    }
+    if ((mm = s.match(/^(TRANS|ATRANS)\b(.*)$/))) {
+      const ex = sieExpand(mm[2]), vals = {}; let q; const re = /([XYZ])\s*(-?[\d.]+)/g;
+      while ((q = re.exec(ex))) vals[q[1].toLowerCase()] = parseFloat(q[2]) * (st.inch ? 25.4 : 1);
+      if (!Object.keys(vals).length) { if (mm[1] === 'TRANS') { st.shift = { x: 0, y: 0, z: 0 }; st.rot = null; } else warn('ATRANS tanpa sumbu'); return null; }
+      for (const k of ['x', 'y', 'z']) if (k in vals) st.shift[k] = (mm[1] === 'ATRANS' ? st.shift[k] : 0) + vals[k];
+      return null;
+    }
+    if ((mm = s.match(/^(ROT|AROT)\b(.*)$/))) {
+      const ex = sieExpand(mm[2]), q = /RPL\s*=\s*(-?[\d.]+)/.exec(ex) || /Z\s*(-?[\d.]+)/.exec(ex);
+      if (!q) { st.rot = null; return null; }
+      const deg = parseFloat(q[1]) + (mm[1] === 'AROT' && st.rot ? st.rot.deg : 0), th = deg * Math.PI / 180;
+      st.rot = { cx: 0, cy: 0, c: Math.cos(th), s: Math.sin(th), deg };
+      return null;
+    }
+    if (/^(?:SCALE|ASCALE|MIRROR|AMIRROR)\b/.test(s)) { warn('SCALE/MIRROR belum didukung, baris dilewati'); return null; }
+    if ((mm = s.match(/^(POCKET[34])\s*\((.*)\)\s*$/))) { sPocket(mm[1], splitArgs(mm[2]).map(t => sNum(t))); return null; }
+    if ((mm = s.match(/^(HOLES[12])\s*\((.*)\)\s*$/))) {
+      if (!st.mcall) { warn(mm[1] + ' butuh MCALL siklus yang aktif'); return null; }
+      const o = curOff(false); offZ = o.z;
+      const rtp = st.mcall.args[0] + offZ;
+      for (const [px, py] of posList(mm[1], splitArgs(mm[2]).map(t => sNum(t)))) {
+        if (Number.isFinite(rtp) && st.z < rtp) lin('rapid', st.x, st.y, rtp);
+        lin('rapid', px + o.x, py + o.y, st.z); runSiemens(st.mcall.name, st.mcall.args);
+      }
+      return null;
+    }
+    // penugasan variabel: R1=5  R2=R1*2  ANGLE=30
+    if (/^[A-Z_][A-Z0-9_]+\s*=(?!=)/.test(s) && !/^(?:CR|RPL|AP|RP|FFR|RFF)\s*=/.test(s)) {
+      let i = 0;
+      for (;;) {
+        while (s[i] === ' ') i++; if (i >= s.length) return null;
+        const q = /^([A-Z_][A-Z0-9_]+)\s*=(?!=)\s*/.exec(s.slice(i));
+        if (!q || /^(?:CR|RPL|AP|RP)$/.test(q[1])) return s.slice(i);
+        try { const r = sEval(s, i + q[0].length); sv.set(q[1], r.v); i = r.i; } catch (e) { warn('Ekspresi: ' + e.message); return null; }
+      }
+    }
+    // panggilan subprogram: NAMA, NAMA(a,b), L100 P3
+    if ((mm = s.match(/^([A-Z_][A-Z0-9_]*)\s*(?:\((.*)\))?\s*(?:P\s*=?\s*(\d+))?$/)) && mm[1] in subs) { callSub(mm[1], mm[3] ? Math.max(1, +mm[3]) : 1, splitArgs(mm[2] || '').map(t => sNum(t))); return null; }
+    return s;
   };
 
   let seenO = false, blockAC = {}, blockIC = {};
@@ -885,7 +1172,7 @@ function parseProgram(src, dialect) {
     }
     s = s.replace(/^(?:N\d+\s*)?(?:O\d+\s*)?(?:N\d+\s*)?/, '');
     if (!s) continue;
-    if (dialect === 'siemens' && (s.indexOf('#') >= 0 || /\bR\d+\s*=/.test(s))) { warn('Variabel/R-parameter Siemens belum didukung, baris dilewati'); continue; }
+    if (dialect === 'siemens') { const r = sieStmt(s); if (r === null) continue; s = sieExpand(r); if (!s) continue; }
     if (dialect === 'fanuc') {
       let mm;
       if (s[0] === '#') { doAssign(s); continue; }
@@ -918,7 +1205,7 @@ function parseProgram(src, dialect) {
       if (/^MCALL\s*$/.test(s)) { st.mcall = null; continue; }
       const mm = s.match(/^(MCALL\s+)?(CYCLE8[1-5])\s*\(([^)]*)\)\s*$/);
       if (mm) {
-        const args = mm[3].split(',').map(t => { t = t.trim(); return t === '' ? NaN : Number(t); });
+        const args = splitArgs(mm[3]).map(t => sNum(t));
         if (mm[1]) st.mcall = { name: mm[2], args }; else runSiemens(mm[2], args);
         continue;
       }
@@ -999,7 +1286,7 @@ function parseProgram(src, dialect) {
         case 69: g69 = true; break;
         case 5: case 5.1: case 5.2: case 8: break;                // mode kontur kecepatan tinggi / pengatur akselerasi: tidak berpengaruh pada geometri
         case 87: warn('G87 (bor belakang) belum didukung: Z-map tidak bisa memodelkan pemotongan dari bawah, baris dilewati'); break;
-        case 61: case 64: case 450: case 451: break;
+        case 61: case 64: case 450: case 451: case 500: case 153: case 71: case 700: case 641: case 642: break;
         case 41: case 42: newComp = gv; break;
         case 10: g10 = true; break;
         case 80: st.cycle = null; break;
@@ -1037,6 +1324,7 @@ function parseProgram(src, dialect) {
         case 8: case 9: case 1: break;
         case 98: callM = true; break;
         case 99: retM = true; break;
+        case 17: if (dialect === 'siemens') retM = true; break;
         case 0: stop = true; break;
         case 2: case 30: endProg = true; break;
         default: warn('Kode M' + mv + ' tidak dikenal, diabaikan');
@@ -1310,6 +1598,52 @@ function genCamB() {
     'N19 G02 X-34.5 Y6. I5.5 J0.', 'N20 G01 X34.5 Y6.', '/N21 G01 X0 Y0', 'N22 G01X30.Y-5.F800.', 'N23 G01 G40 X-60. Y-20.',
     'N24 G00 Z50.', 'N25 M09', 'N26 M05', 'N27 G91 G28 Z0.', 'N28 G91 G28 X0. Y0.', 'N29 G90', 'N30 M30', '%'].join('\n');
 }
+function genSieAdv() {
+  return `; SIEMENS lanjutan: R-parameter, WHILE, subprogram PROC, TRANS, POCKET3/4, HOLES2
+; STOK 100X100X20
+; T1 = Endmill D10 L75 H75
+; T3 = Drill D6 L90 H90
+N10 G17 G90 G54 G71
+N20 T1 D1 M6
+N30 S3500 M3
+N40 G0 X0 Y0 Z40
+; kantong persegi panjang 40x24 R6, kedalaman 6
+N50 POCKET3(10,0,2,-6,,40,24,6,0,0,0,3,0.1,0.1,400,800,0,11)
+; kantong bulat R12 digeser TRANS
+N60 TRANS X-30 Y30
+N70 POCKET4(10,0,2,-4,,12,0,0,3,0.1,0.1,400,800,0,11)
+N80 TRANS
+; alur dengan WHILE: tiga goresan dangkal
+R1=0
+WHILE R1<3
+N90 G0 X=-40+R1*10 Y-40 Z5
+N100 G1 Z-1 F300
+N110 G1 Y=-30
+N120 G0 Z5
+R1=R1+1
+ENDWHILE
+N130 G0 Z40
+M5
+N140 G28 Z0
+N150 T3 D1 M6
+N160 S2500 M3 F150
+N170 G0 X0 Y0 Z40
+N180 MCALL CYCLE81(10,0,2,-22)
+N190 HOLES2(0,0,40,45,90,4)
+N200 MCALL
+N210 TRANS X30 Y30
+N220 DRILLSUB(5,-5)
+N230 TRANS
+N240 G0 Z50
+N250 M5
+N260 M30
+PROC DRILLSUB(REAL PX,REAL PY)
+G0 X=PX Y=PY Z10
+G1 Z-22 F150
+G0 Z10
+RET
+`;
+}
 function genSieCam() {
   return ['; GAYA POST CAM SIEMENS: NAMA PAHAT, CR=, AC/IC', '; (STOK 100X100X20)', 'N10 G17 G40 G90 G94 G54', 'N20 T="ENDMILL10"', 'N30 M6', 'N40 D1',
     'N50 G0 X-60 Y0 S6000 M3', 'N60 Z5', 'N70 G1 Z-2 F300', 'N80 G41 X-40 Y0 F800', 'N90 G2 X-30 Y10 CR=10', 'N100 G3 X-20 Y20 I=AC(-20) J=AC(10)',
@@ -1339,6 +1673,7 @@ const SAMPLES = [
   { id: 'f-cyc', label: 'FANUC · Siklus G84 G85 G89 G76 + busur G18', dialect: 'fanuc', text: genCyc },
   { id: 'f-camb', label: 'FANUC · Gaya CAMWorks (G00/G01, M03, tanpa spasi)', dialect: 'fanuc', text: genCamB },
   { id: 's-cam', label: 'SIEMENS · Gaya CAM (T=nama, CR=, AC/IC)', dialect: 'siemens', text: genSieCam },
+  { id: 's-adv', label: 'SIEMENS · Lanjutan (R-param, WHILE, PROC, TRANS, POCKET3/4, HOLES2)', dialect: 'siemens', text: genSieAdv },
   { id: 'f-adv', label: 'FANUC · G54.1, G92, G73, G66, G68', dialect: 'fanuc', text: genAdv },
   { id: 'f-malarm', label: 'FANUC · Macro B: alarm #3000', dialect: 'fanuc', text: () => ['%', 'O2002 (UJI ALARM MAKRO #3000: Z POSITIF)', 'G21 G17 G40 G49 G80 G90 G54',
     'T3 M6', 'G0 G90 G54 X0. Y0. S3000 M3', 'G43 H3 Z30.', 'G65 P9001 X10. Y10. Z5.', 'M30'].concat(macroSub(), ['%']).join('\n') },
