@@ -1962,10 +1962,19 @@ $('btnReport').addEventListener('click', () => {
   $('repText').textContent = 'Menjalankan verifikasi seluruh program…'; $('repBox').hidden = false;
   setTimeout(() => { $('repText').textContent = buildReport(); }, 40);
 });
-$('btnRepCopy').addEventListener('click', () => { const t = $('repText').textContent; if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); });
-$('btnRepSave').addEventListener('click', () => {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('repText').textContent], { type: 'text/plain' }));
-  a.download = 'laporan-verifikasi.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+$('btnRepCopy').addEventListener('click', () => {
+  const el = $('repText'), t = el.textContent;
+  const sel = () => { const r = document.createRange(); r.selectNodeContents(el); const g = getSelection(); g.removeAllRanges(); g.addRange(r); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).catch(sel); else sel();
+});
+$('btnRepSave').addEventListener('click', async () => {
+  const text = $('repText').textContent, name = 'laporan-verifikasi.txt';
+  try {                                                  // di viewer artifact: lewat kapabilitas downloads
+    const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+    if (dl) { await dl.save({ filename: name, data: text }); return; }
+  } catch (e) { return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
 
 // Baca daftar pahat dan ukuran stok dari komentar header, mis. "(T1 D=10. ENDMILL / T3 D=6. BOR)"
