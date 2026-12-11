@@ -17,4 +17,8 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Siklus dan bidang tambahan:** FANUC `G84`/`G74` (tapping, bisa dengan `G95` feed per putaran), `G85`, `G86`, `G88`, `G89` (boring) dan `G76` (fine boring dengan geser `Q`); SIEMENS `CYCLE84` (tapping, pitch dari `PIT` atau `MPIT`) dan `CYCLE85` (boring dengan `FFR`/`RFF`). Bidang `G18` (ZX) dan `G19` (YZ) untuk busur `G2/G3` dengan `I/J/K` atau `R`. Kompensasi radius tetap hanya di G17. Spindel terbalik saat tapping dan orientasi spindel G76/G87 tidak dimodelkan, dan `G87` belum didukung.
 
+**Laporan verifikasi (tab Ringkasan):** tombol *Buat laporan verifikasi* menjalankan seluruh program tanpa animasi, lalu menampilkan hasil LULUS/PERLU DICEK/GAGAL, waktu siklus, jarak feed dan rapid, material terambil, rincian per pahat (waktu, Z terdalam, RPM, feed maksimum, selisih H dan L), semua alarm (rapid ke material, potong tanpa spindel, tabrakan ragum/meja) dan peringatan parser. Bisa disalin atau diunduh sebagai `.txt`.
+
+**Impor pahat dari komentar:** tombol di tab Pahat (dan otomatis saat membuka file `.nc`) membaca komentar header seperti `(T1 D=10. ENDMILL / T3 D=6. BOR)` atau `; T2 BALL D6` untuk mengisi diameter dan jenis pahat. Ukuran stok di komentar hanya dibandingkan dengan stok simulator (100×100×20 mm) dan diberi catatan bila berbeda, belum bisa mengubah ukuran stok.
+
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.

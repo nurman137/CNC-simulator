@@ -76,6 +76,8 @@ main{display:grid;grid-template-columns:minmax(320px,390px) minmax(0,1fr);min-he
 .tf label,.wrow label{display:flex;flex-direction:column;gap:2px;font:500 11px var(--mono);color:var(--muted)}
 .tf input,.wrow input,.tadd select{width:100%;min-width:0;box-sizing:border-box;background:#0a0f14;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 6px;font:400 12.5px var(--mono)}
 .tadd{display:flex;gap:8px}.tadd select{width:auto;flex:1;font-family:inherit}
+.rep{margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0a0f14;color:#cde0ef;font:400 12px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+.rep-actions{display:flex;gap:8px;flex-wrap:wrap}
 .thint{margin:0;color:var(--muted);font-size:12.5px;line-height:1.5}
 .thint code{color:var(--accent)}
 #toolList h4{margin:8px 0 0;font-size:13px}
@@ -217,6 +219,11 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
             <div class="stat"><span>Jarak rapid</span><output id="sRapid">0 m</output></div>
             <div class="stat"><span>Material terambil</span><output id="sVol">0.0 cm³</output></div>
             <div class="stat"><span>Benda kerja</span><output>100×100×20</output></div>
+          </div>
+          <div class="rep-actions"><button type="button" class="btn" id="btnReport">Buat laporan verifikasi</button></div>
+          <div id="repBox" hidden>
+            <pre id="repText" class="rep"></pre>
+            <div class="rep-actions"><button type="button" class="btn" id="btnRepCopy">Salin</button><button type="button" class="btn" id="btnRepSave">Unduh .txt</button></div>
           </div>
           <label class="fld" style="justify-content:space-between">Resolusi grid Z-map
             <select id="res"><option value="192">Rendah · 192²</option><option value="320" selected>Sedang · 320²</option><option value="448">Tinggi · 448²</option></select>
@@ -1801,7 +1808,10 @@ $('dialect').addEventListener('change', () => { renderCodes(); hlLine = -2; load
 $('btnOpen').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', e => {
   const f = e.target.files[0]; if (!f) return;
-  const r = new FileReader(); r.onload = () => { setProgramText(String(r.result)); }; r.readAsText(f); e.target.value = '';
+  const r = new FileReader(); r.onload = () => {
+    const t = String(r.result), imp = importToolsFromText(t); setProgramText(t);
+    if (imp.done.length || imp.stockMsg) { const d = document.createElement('div'); d.textContent = (imp.done.length ? 'Pahat diimpor dari komentar: ' + imp.done.join(', ') + '. ' : '') + imp.stockMsg; $('msgs').appendChild(d); }
+  }; r.readAsText(f); e.target.value = '';
 });
 function renderCodes() {
   const base = 'G0 G1 G2 G3 G4 G10 G17 G20 G21 G28 G40 G41 G42 G43 G49 G53 G54–G59 G80 G81 G82 G83 G84 G85 G86 G88 G89 G74 G76 G18 G19 G90 G91 G90.1 G91.1 G94 G95 G98 G99 M0 M2 M3 M4 M5 M6 M8 M9 M30 S F T'.split(' ');
@@ -1837,6 +1847,15 @@ function renderToolList() {
   const hint = document.createElement('p'); hint.className = 'thint';
   hint.innerHTML = '<b>Ø</b> diameter, <b>L</b> panjang pahat sebenarnya, <b>H</b> offset yang diisi di kontroler, <b>Aus</b> koreksi radius (D). Dengan <code>G43 Hn</code> ujung pahat tepat di Z program bila H = L. Bila berbeda, ada selisih H − L, dan tanpa G43 selisihnya L penuh. Di SIEMENS panjang aktif otomatis setelah pahat dipilih.';
   box.appendChild(hint);
+  const imp = document.createElement('button'); imp.type = 'button'; imp.className = 'btn'; imp.textContent = 'Impor pahat dari komentar program';
+  const impMsg = document.createElement('p'); impMsg.className = 'thint';
+  imp.addEventListener('click', () => {
+    const r = importToolsFromText(code.value);
+    const m = $('toolList').querySelector('.thint:nth-of-type(2)') || impMsg;
+    m.textContent = r.done.length ? 'Diimpor: ' + r.done.join(', ') + '.' + (r.stockMsg ? ' ' + r.stockMsg : '') : 'Tidak ada komentar pahat berformat "T1 D10 ..." di 60 baris pertama.';
+    if (r.done.length) tableChanged(true);
+  });
+  box.append(imp, impMsg);
   const list = document.createElement('div'); list.className = 'tlist'; box.appendChild(list);
   const build = () => {
     list.textContent = '';
@@ -1873,6 +1892,120 @@ function renderToolList() {
   }
   box.appendChild(w);
 }
+
+/* ===================================================================
+   Laporan verifikasi dan impor pahat dari komentar
+   =================================================================== */
+// Jalankan seluruh program tanpa animasi: kumpulkan alarm (rapid ke material, potong tanpa spindel, tabrakan)
+function verifyRun() {
+  const alarms = [], seen = new Set(); resetStock();
+  outer: for (const m of moves) {
+    if (m.kind === 'alarm') { alarms.push({ msg: m.msg, line: m.line }); continue; }
+    if (m.kind !== 'feed' && m.kind !== 'rapid') continue;
+    cur.tool = m.tool; cur.line = m.line;
+    const n = Math.max(1, Math.ceil(m.len / 2));
+    for (let k = 1; k <= n; k++) {
+      const u = k / n;
+      cur.x = m.x0 + (m.x1 - m.x0) * u; cur.y = m.y0 + (m.y1 - m.y0) * u; cur.z = m.z0 + (m.z1 - m.z0) * u;
+      cutSegment(m, m.len * (k - 1) / n, m.len * k / n, false);
+      if (!alarm) collisionCheck();
+      if (alarm) {
+        const key = alarm.msg + '|' + alarm.line;
+        if (!seen.has(key)) { seen.add(key); alarms.push({ msg: alarm.msg, line: alarm.line }); }
+        clearAlarm(); if (alarms.length >= 8) break outer; break;
+      }
+    }
+  }
+  const removed = G.removed;
+  seek(0);
+  return { alarms, removed };
+}
+function buildReport() {
+  const v = verifyRun(), s = prog.stats, dial = $('dialect').value === 'siemens' ? 'SIEMENS' : 'FANUC';
+  const first = (code.value.match(/^\s*(?:%\s*\n\s*)?(O\d+[^\n]*|;[^\n]*|\([^\n]*\))/m) || [, ''])[1].trim();
+  const per = {};
+  for (const m of moves) {
+    if (m.kind === 'tool') { per[m.tool] = per[m.tool] || { t: 0, feedD: 0, rapidD: 0, minZ: Infinity, rpmMin: Infinity, rpmMax: 0, fMax: 0, n: 0 }; continue; }
+    if (m.kind !== 'feed' && m.kind !== 'rapid') continue;
+    const o = per[m.tool] = per[m.tool] || { t: 0, feedD: 0, rapidD: 0, minZ: Infinity, rpmMin: Infinity, rpmMax: 0, fMax: 0, n: 0 };
+    o.t += m.dur || 0; o.n++;
+    if (m.kind === 'feed') { o.feedD += m.len; o.minZ = Math.min(o.minZ, m.z0, m.z1); o.fMax = Math.max(o.fMax, m.f); if (m.spin) { o.rpmMin = Math.min(o.rpmMin, m.rpm); o.rpmMax = Math.max(o.rpmMax, m.rpm); } }
+    else o.rapidD += m.len;
+  }
+  const f1 = n => n.toFixed(1), pad = (t, n) => String(t).padEnd(n);
+  const L = [];
+  L.push('LAPORAN VERIFIKASI PROGRAM CNC', '='.repeat(40));
+  L.push('Program   : ' + (first || '(tanpa judul)'), 'Kontroler : ' + dial, 'Benda kerja: 100 x 100 x 20 mm (simulator)', '');
+  const verdict = v.alarms.length ? 'GAGAL: ada alarm' : (prog.warns.length ? 'PERLU DICEK: ada peringatan' : 'LULUS: tanpa alarm dan peringatan');
+  L.push('HASIL: ' + verdict, '');
+  L.push('RINGKASAN', '-'.repeat(40));
+  L.push('Jumlah gerakan   : ' + s.count, 'Estimasi waktu    : ' + fmtTime(s.time) + ' (menit:detik, nominal)', 'Jarak feed        : ' + f1(s.feedD) + ' mm', 'Jarak rapid       : ' + f1(s.rapidD) + ' mm',
+    'Material terambil : ' + (v.removed / 1000).toFixed(1) + ' cm³', 'Jumlah ganti pahat: ' + moves.filter(m => m.kind === 'tool').length, '');
+  L.push('PAHAT', '-'.repeat(40));
+  Object.keys(per).sort((a, b) => a - b).forEach(k => {
+    const o = per[k], T = TOOLS[k];
+    L.push('T' + k + ' ' + (T ? T.name : '(tidak ada di tabel)') + (T ? '  L=' + T.L + ' H=' + T.H : ''));
+    L.push('   waktu ' + fmtTime(o.t) + ' · feed ' + f1(o.feedD) + ' mm · rapid ' + f1(o.rapidD) + ' mm');
+    L.push('   Z terdalam ' + (o.minZ === Infinity ? '-' : f1(o.minZ)) + ' mm · S ' + (o.rpmMax ? (o.rpmMin === o.rpmMax ? o.rpmMax : o.rpmMin + '–' + o.rpmMax) : '-') + ' rpm · feed maks ' + Math.round(o.fMax) + ' mm/mnt');
+    if (T && Math.abs(T.H - T.L) > 1e-9) L.push('   CATATAN: H (' + T.H + ') berbeda dari L (' + T.L + '), ujung pahat bergeser ' + f1(T.H - T.L) + ' mm saat G43/otomatis');
+  });
+  L.push('');
+  L.push('ALARM (' + v.alarms.length + ')', '-'.repeat(40));
+  if (!v.alarms.length) L.push('Tidak ada.'); else v.alarms.forEach(a => L.push('Baris ' + (a.line + 1) + ': ' + a.msg));
+  L.push('', 'PERINGATAN (' + prog.warns.length + ')', '-'.repeat(40));
+  if (!prog.warns.length) L.push('Tidak ada.'); else prog.warns.slice(0, 30).forEach(w => L.push('Baris ' + (w.line + 1) + ': ' + w.msg));
+  if (prog.warns.length > 30) L.push('… dan ' + (prog.warns.length - 30) + ' lainnya');
+  L.push('', 'Catatan: hasil simulasi geometri (Z-map, ragum, meja). Bukan pengganti uji di kontroler mesin.');
+  return L.join('\n');
+}
+$('btnReport').addEventListener('click', () => {
+  $('repText').textContent = 'Menjalankan verifikasi seluruh program…'; $('repBox').hidden = false;
+  setTimeout(() => { $('repText').textContent = buildReport(); }, 40);
+});
+$('btnRepCopy').addEventListener('click', () => { const t = $('repText').textContent; if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); });
+$('btnRepSave').addEventListener('click', () => {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([$('repText').textContent], { type: 'text/plain' }));
+  a.download = 'laporan-verifikasi.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+// Baca daftar pahat dan ukuran stok dari komentar header, mis. "(T1 D=10. ENDMILL / T3 D=6. BOR)"
+function parseHeaderInfo(text) {
+  const comments = [];
+  text.split(/\r?\n/).slice(0, 60).forEach(l => {
+    let m; const re = /\(([^)]*)\)/g; while ((m = re.exec(l))) comments.push(m[1]);
+    const sc = l.indexOf(';'); if (sc >= 0) comments.push(l.slice(sc + 1));
+  });
+  const tools = {}; let stock = null;
+  for (const c of comments) {
+    for (const part of c.split(/[\/,]/)) {
+      const m = part.match(/^\s*T\s*=?\s*(\d{1,2})\b(.*)$/i); if (!m) continue;
+      const rest = m[2], dm = rest.match(/(?:\bD|Ø|\bDIA\.?|DIAMETER)\s*=?\s*(\d+(?:[.,]\d+)?)/i); if (!dm) continue;
+      const d = parseFloat(dm[1].replace(',', '.')); if (!(d > 0 && d <= 80)) continue;
+      const type = /BOR|DRILL|SPOT/i.test(rest) ? 'drill' : /BALL|BULL/i.test(rest) ? 'ball' : /FACE|SHELL/i.test(rest) ? 'face' : 'flat';
+      tools[+m[1]] = { d, type, label: rest.replace(/(?:\bD|Ø|\bDIA\.?|DIAMETER)\s*=?\s*\d+(?:[.,]\d+)?\.?/i, '').replace(/[-:=]/g, ' ').trim() };
+    }
+    const sm = c.match(/(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)/);
+    if (sm && !stock) stock = [+sm[1], +sm[2], +sm[3]];
+  }
+  return { tools, stock };
+}
+function importToolsFromText(text) {
+  const info = parseHeaderInfo(text), names = { flat: 'Endmill', ball: 'Ball nose', drill: 'Bor', face: 'Face mill' }, done = [];
+  for (const k of Object.keys(info.tools)) {
+    const t = info.tools[k]; if (+k > 24) continue;
+    const old = TOOLS[k];
+    TOOLS[k] = { name: names[t.type] + ' Ø' + t.d, type: t.type, d: t.d, L: old ? old.L : 75, H: old ? old.H : 75, wear: old ? old.wear : 0, desc: old ? old.desc : 'Diimpor dari komentar program' };
+    done.push('T' + k + ' Ø' + t.d + ' (' + names[t.type] + ')');
+  }
+  if (done.length) {
+    const box = $('toolList'); box.textContent = ''; delete box.dataset.built; renderToolList(); setToolVisual(cur.tool);
+  }
+  let stockMsg = '';
+  if (info.stock && (Math.abs(info.stock[0] - 100) > 0.01 || Math.abs(info.stock[1] - 100) > 0.01 || Math.abs(info.stock[2] - 20) > 0.01))
+    stockMsg = 'Stok di komentar ' + info.stock.join('×') + ' mm berbeda dari stok simulator 100×100×20 mm, ukuran stok belum bisa diubah.';
+  return { done, stockMsg };
+}
+
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
   document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', String(x === t)));
   document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + t.dataset.tab));
