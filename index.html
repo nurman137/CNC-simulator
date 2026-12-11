@@ -1,0 +1,1358 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulator CNC milling</title>
+<meta name="claude:search" content="Simulator mesin CNC milling 3 sumbu di browser. Tulis atau muat program G-code gaya FANUC dan SIEMENS, lalu putar animasi 3D: pahat bergerak di mesin gantry, benda kerja aluminium terkikis, serpihan beterbangan, dan alarm muncul saat pahat menabrak. Tampilan gelap bergaya studio dengan panel kontrol, mirip simulator CNC seperti Swansoft atau Vericut.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Dunia visual tunggal: bengkel gelap, panel instrumen, satu aksen teal, amber untuk rapid.
+   Tata letak: panel program di kiri, viewport 3D di kanan dengan HUD melayang. */
+:root{
+  --bg:#080c10; --surface:#0f151b; --surface-2:#141c24; --line:#1e2a35;
+  --text:#d8e2eb; --muted:#7b8c9c; --accent:#3dd6c4; --amber:#ffb02e;
+  --danger:#ff5c5c; --good:#3ee08f; --blue:#6aa9ff;
+  --ui:'Barlow',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:400 14px/1.45 var(--ui);overflow:hidden}
+button,select,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr)}
+
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand svg{flex:none}
+.brand b{font-weight:700;font-size:17px;letter-spacing:.2px}
+.brand small{color:var(--muted);font-size:12.5px;display:block;line-height:1.1}
+.hctl{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.fld{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}
+select{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:6px 28px 6px 10px;color:var(--text);appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%237b8c9c' stroke-width='1.6'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center;max-width:270px}
+.btn{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;color:var(--text);transition:border-color .15s,background .15s}
+.btn:hover{border-color:#34485a;background:#18222c}
+
+main{display:grid;grid-template-columns:minmax(320px,390px) minmax(0,1fr);min-height:0}
+#side{display:flex;flex-direction:column;min-height:0;background:var(--surface);border-right:1px solid var(--line)}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tab{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:10px 6px;cursor:pointer;color:var(--muted);font-weight:600;letter-spacing:.2px}
+.tab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--accent)}
+.tab:hover{color:var(--text)}
+.pane{display:none;flex:1;min-height:0;flex-direction:column}
+.pane.on{display:flex}
+
+.editor{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:46px minmax(0,1fr);background:#0a0f14;font:400 12.5px/20px var(--mono)}
+.gutter{overflow:hidden;color:#46586a;text-align:right;padding:8px 8px 0 0;user-select:none;border-right:1px solid var(--line);background:#0c1218}
+.gutter pre{margin:0;font:inherit;will-change:transform}
+.codewrap{position:relative;overflow:hidden}
+#code{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:8px 10px;border:0;outline:0;resize:none;background:transparent;color:#cde0ef;font:inherit;white-space:pre;overflow:auto;tab-size:4;caret-color:var(--accent)}
+#code::selection{background:rgba(61,214,196,.28)}
+.hl{position:absolute;left:0;right:0;height:20px;background:rgba(61,214,196,.15);box-shadow:inset 3px 0 0 var(--accent);pointer-events:none;display:none}
+.msgs{border-top:1px solid var(--line);padding:9px 14px;font-size:12.5px;color:var(--muted);max-height:132px;overflow:auto;background:var(--surface)}
+.msgs .ok{color:var(--good)}
+.msgs button{background:none;border:0;padding:0;color:var(--amber);cursor:pointer;text-align:left}
+.msgs button:hover{text-decoration:underline}
+.msgs div+div{margin-top:3px}
+
+.scroll{overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.tool{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.tool.on{border-color:var(--accent);box-shadow:0 0 0 1px rgba(61,214,196,.25) inset}
+.tool svg{width:44px;height:44px}
+.tool b{display:block;font-weight:600}
+.tool span{color:var(--muted);font-size:12.5px}
+.tool .tn{font:500 12px var(--mono);color:var(--accent)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+.stat span{display:block;color:var(--muted);font-size:12px}
+.stat output{display:block;font:500 17px var(--mono);font-variant-numeric:tabular-nums}
+h3{margin:4px 0 0;font-size:12px;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);font-weight:600}
+.codes{display:flex;flex-wrap:wrap;gap:5px}
+.codes code{font:500 11.5px var(--mono);padding:2px 7px;border-radius:6px;background:#0c1218;border:1px solid var(--line);color:#bcd0e0}
+.note{color:var(--muted);font-size:12.5px;margin:0}
+
+#stage{position:relative;min-width:0;min-height:0;overflow:hidden}
+#view{position:absolute;inset:0;background:radial-gradient(1100px 650px at 55% 28%,#1b2732 0%,#0e151b 52%,#070a0d 100%)}
+#view canvas{display:block;width:100%;height:100%;outline:0}
+.hud{position:absolute;z-index:2}
+.glass{background:rgba(14,20,26,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.07);border-radius:14px}
+.hud-tl{left:14px;top:14px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;font-weight:600;font-size:12.5px;letter-spacing:.3px}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 0 transparent}
+.chip.run i{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.chip.rapid i{background:var(--amber);box-shadow:0 0 10px var(--amber)}
+.chip.tool i{background:var(--blue);box-shadow:0 0 10px var(--blue)}
+.chip.done i{background:var(--good);box-shadow:0 0 10px var(--good)}
+.chip.alarm{color:#fff;background:rgba(110,18,18,.92);border-color:rgba(255,92,92,.7)}
+.chip.alarm i{background:var(--danger);box-shadow:0 0 12px var(--danger)}
+.dro{padding:10px 14px 10px;min-width:206px}
+.dro-row{display:grid;grid-template-columns:22px 1fr auto;align-items:baseline;gap:6px;font-family:var(--mono)}
+.dro-row b{color:var(--muted);font-weight:500}
+.dro-row output{font-size:25px;line-height:1.28;text-align:right;font-variant-numeric:tabular-nums;color:#e9fffb;letter-spacing:.3px}
+.dro-row em{font-style:normal;font-size:11px;color:var(--muted)}
+.dro-meta{display:grid;grid-template-columns:repeat(4,auto);gap:4px 14px;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.08);font-family:var(--mono)}
+.dro-meta div{display:flex;flex-direction:column}
+.dro-meta span{font-size:10.5px;color:var(--muted)}
+.dro-meta output{font-size:13px;font-variant-numeric:tabular-nums}
+.hud-tr{right:14px;top:14px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.seg{display:inline-flex;padding:3px;gap:2px}
+.seg button{background:none;border:0;border-radius:10px;padding:5px 11px;cursor:pointer;color:var(--muted);font-weight:600;font-size:12.5px}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:rgba(61,214,196,.16);color:var(--accent)}
+.tgl-row{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.tgl{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;cursor:pointer;font-weight:600;font-size:12.5px;color:var(--muted);border:1px solid rgba(255,255,255,.08);background:rgba(14,20,26,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.tgl::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid currentColor}
+.tgl[aria-pressed="true"]{color:var(--accent);border-color:rgba(61,214,196,.4)}
+.tgl[aria-pressed="true"]::before{background:currentColor}
+
+.transport{left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;padding:10px 16px;width:min(860px,calc(100% - 28px))}
+.ib{flex:none;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:#16212b;display:grid;place-items:center;cursor:pointer;color:var(--text);transition:background .15s,transform .1s}
+.ib:hover{background:#1d2b37}
+.ib:active{transform:scale(.95)}
+.ib.primary{width:48px;height:48px;background:var(--accent);color:#04201c;border-color:transparent}
+.ib.primary:hover{background:#5ae6d6}
+.sl{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted);min-width:120px}
+.sl b{color:var(--text);font:500 12px var(--mono);margin-left:6px;font-variant-numeric:tabular-nums}
+.sl.grow{flex:1}
+input[type=range]{width:100%;height:20px;margin:0;background:none;appearance:none;-webkit-appearance:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:#26343f}
+input[type=range]::-moz-range-track{height:4px;border-radius:4px;background:#26343f}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);margin-top:-5px;border:2px solid #0b1f1c}
+input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--accent);border:2px solid #0b1f1c}
+
+.alarm{left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;background:rgba(80,14,14,.9);border:1px solid rgba(255,92,92,.7);box-shadow:0 8px 30px rgba(255,60,60,.25);max-width:min(560px,calc(100% - 360px))}
+.alarm[hidden]{display:none}
+.alarm b{color:#ff9a9a;font-family:var(--mono);letter-spacing:1px}
+.alarm span{font-size:13.5px}
+.alarm button{margin-left:auto;background:#ff5c5c;border:0;border-radius:8px;padding:5px 12px;color:#2a0707;font-weight:700;cursor:pointer}
+.fatal{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:30px;color:var(--muted)}
+
+@media (max-width:900px){
+  body{overflow:auto}
+  #app{height:auto;min-height:100%}
+  main{grid-template-columns:1fr}
+  #stage{order:-1;height:72vh;min-height:520px}
+  #side{height:520px;border-right:0;border-top:1px solid var(--line)}
+  .hud-tr .seg button{padding:5px 8px}
+  .alarm{top:auto;bottom:100px;max-width:calc(100% - 28px)}
+  .transport{flex-wrap:wrap;gap:8px 12px;padding:10px 12px}
+  .transport .sl{min-width:0;flex:1 1 40%}
+  .transport .sl.grow{flex-basis:100%}
+  .dro{min-width:170px;padding:8px 12px}
+  .dro-row output{font-size:18px;line-height:1.2}
+  .dro-meta{display:none}
+  .hud-tr{right:auto;left:14px;top:150px;align-items:flex-start}
+  .tgl-row{justify-content:flex-start}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="32" height="32" rx="9" fill="#12202a" stroke="#27414d"/>
+        <rect x="12" y="5" width="10" height="9" rx="2" fill="#dfe5ea"/>
+        <rect x="14" y="14" width="6" height="5" fill="#9aa7b3"/>
+        <path d="M15 19h4v6l-2 3-2-3z" fill="#3dd6c4"/>
+        <path d="M5 29h24" stroke="#ffb02e" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <div><b>Simulator CNC</b><small>Milling 3 sumbu · Z-map</small></div>
+    </div>
+    <div class="hctl">
+      <label class="fld">Kontroler
+        <select id="dialect"><option value="fanuc">FANUC (0i / 31i)</option><option value="siemens">SIEMENS (Sinumerik)</option></select>
+      </label>
+      <label class="fld">Contoh program
+        <select id="sample"></select>
+      </label>
+      <button class="btn" id="btnOpen" type="button">Buka file .nc</button>
+      <input id="file" type="file" accept=".nc,.txt,.gcode,.ngc,.tap,.mpf,.cnc" hidden>
+    </div>
+  </header>
+
+  <main>
+    <aside id="side">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" aria-selected="true" data-tab="prog" id="t-prog">Program</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="tools" id="t-tools">Pahat</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="info" id="t-info">Ringkasan</button>
+      </div>
+      <section class="pane on" id="p-prog" role="tabpanel" aria-labelledby="t-prog">
+        <div class="editor">
+          <div class="gutter"><pre id="gut"></pre></div>
+          <div class="codewrap">
+            <div class="hl" id="hl"></div>
+            <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" aria-label="Editor program G-code"></textarea>
+          </div>
+        </div>
+        <div class="msgs" id="msgs" aria-live="polite"></div>
+      </section>
+      <section class="pane" id="p-tools" role="tabpanel" aria-labelledby="t-tools"><div class="scroll" id="toolList"></div></section>
+      <section class="pane" id="p-info" role="tabpanel" aria-labelledby="t-info">
+        <div class="scroll">
+          <div class="stats">
+            <div class="stat"><span>Jumlah gerakan</span><output id="sMoves">0</output></div>
+            <div class="stat"><span>Estimasi waktu</span><output id="sTime">0:00</output></div>
+            <div class="stat"><span>Jarak feed</span><output id="sFeed">0 m</output></div>
+            <div class="stat"><span>Jarak rapid</span><output id="sRapid">0 m</output></div>
+            <div class="stat"><span>Material terambil</span><output id="sVol">0.0 cm³</output></div>
+            <div class="stat"><span>Benda kerja</span><output>100×100×20</output></div>
+          </div>
+          <label class="fld" style="justify-content:space-between">Resolusi grid Z-map
+            <select id="res"><option value="192">Rendah · 192²</option><option value="320" selected>Sedang · 320²</option><option value="448">Tinggi · 448²</option></select>
+          </label>
+          <h3>Kode yang didukung</h3>
+          <div class="codes" id="codes"></div>
+          <p class="note" id="noSup">Belum didukung: kompensasi radius G41/G42, makro dan variabel (#, R-parameter), sumbu rotari, bidang G18/G19.</p>
+          <h3>Pintasan</h3>
+          <p class="note"><code>Spasi</code> putar/jeda · <code>S</code> satu baris · <code>R</code> reset</p>
+        </div>
+      </section>
+    </aside>
+
+    <section id="stage" aria-label="Tampilan 3D mesin">
+      <div id="view"></div>
+      <div class="fatal" id="fatal"><div><b>Tampilan 3D tidak bisa dibuka.</b><br>Browser ini tidak mendukung WebGL atau library 3D gagal dimuat.</div></div>
+
+      <div class="hud hud-tl">
+        <div class="chip glass" id="status"><i></i><span>Siap</span></div>
+        <div class="dro glass" aria-label="Posisi pahat">
+          <div class="dro-row"><b>X</b><output id="dx">0.000</output><em>mm</em></div>
+          <div class="dro-row"><b>Y</b><output id="dy">0.000</output><em>mm</em></div>
+          <div class="dro-row"><b>Z</b><output id="dz">0.000</output><em>mm</em></div>
+          <div class="dro-meta">
+            <div><span>F mm/min</span><output id="df">0</output></div>
+            <div><span>S rpm</span><output id="ds">0</output></div>
+            <div><span>Pahat</span><output id="dt">T1</output></div>
+            <div><span>Baris</span><output id="dn">–</output></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud hud-tr">
+        <div class="seg glass" id="viewSeg" role="group" aria-label="Sudut pandang">
+          <button data-view="iso" class="on">Iso</button><button data-view="top">Atas</button><button data-view="front">Depan</button><button data-view="side">Samping</button><button data-view="machine">Mesin</button>
+        </div>
+        <div class="seg glass" id="modeSeg" role="group" aria-label="Mode warna">
+          <button data-mode="real" class="on">Realistis</button><button data-mode="depth">Kedalaman</button>
+        </div>
+        <div class="tgl-row">
+          <button class="tgl" id="tPath" type="button" aria-pressed="true">Lintasan</button>
+          <button class="tgl" id="tMach" type="button" aria-pressed="true">Mesin</button>
+          <button class="tgl" id="tChips" type="button" aria-pressed="true">Serpihan</button>
+        </div>
+      </div>
+
+      <div class="hud alarm" id="alarm" hidden role="alert"><b>ALARM</b><span id="alarmMsg"></span><button id="alarmReset" type="button">Reset</button></div>
+
+      <div class="hud transport glass">
+        <button class="ib" id="bReset" type="button" title="Reset (R)" aria-label="Reset"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+        <button class="ib primary" id="bPlay" type="button" title="Putar / jeda (Spasi)" aria-label="Putar"><svg id="icoPlay" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg><svg id="icoPause" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" style="display:none"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg></button>
+        <button class="ib" id="bStep" type="button" title="Satu baris (S)" aria-label="Satu baris"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M5 5.5v13l9-6.5z"/><rect x="16" y="5.5" width="3" height="13" rx="1"/></svg></button>
+        <label class="sl">Kecepatan<b id="spdLbl">×15</b><input id="spd" type="range" min="0" max="100" value="44" aria-label="Kecepatan simulasi"></label>
+        <label class="sl grow">Progres<b id="timeLbl">0:00 / 0:00</b><input id="prog" type="range" min="0" max="1000" value="0" aria-label="Progres program"></label>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ===================================================================
+   Konstanta mesin dan benda kerja
+   =================================================================== */
+const STOCK = { w: 100, t: 20, half: 50 };          // 100 x 100 x 20 mm, sisi atas di Z = 0
+const HOME = { x: 0, y: 0, z: 40 };
+const RAPID = 12000;                                  // mm/menit
+const TOOLCHANGE_S = 3.5;
+const TOOLS = {
+  1: { name: 'Endmill Ø10',  type: 'flat',  d: 10, desc: 'Karbida 4 flute, ujung rata' },
+  2: { name: 'Ball nose Ø6', type: 'ball',  d: 6,  desc: 'Karbida 2 flute, lapis TiAlN' },
+  3: { name: 'Bor Ø6',       type: 'drill', d: 6,  desc: 'HSS-Co, ujung 118°' },
+  4: { name: 'Face mill Ø25', type: 'face', d: 25, desc: 'Badan baja, 5 insert karbida' }
+};
+const JAWS = [
+  { x0: 50.05, x1: 75, y0: -60, y1: 60, z0: -35, z1: -12 },
+  { x0: -75, x1: -50.05, y0: -60, y1: 60, z0: -35, z1: -12 }
+];
+
+/* ===================================================================
+   Parser G-code (FANUC dan SIEMENS) -> daftar gerakan netral
+   =================================================================== */
+function parseProgram(src, dialect) {
+  const lines = src.split(/\r?\n/);
+  const moves = [], warns = [];
+  let ln = 0;
+  const warn = msg => { if (warns.length < 200) warns.push({ line: ln, msg }); };
+  const st = { x: HOME.x, y: HOME.y, z: HOME.z, abs: true, motion: 0, feed: 0, perRev: false, rpm: 0, spin: false,
+    tool: 1, pend: null, r98: true, cycle: null, mcall: null, inch: false, ended: false };
+
+  const lin = (kind, x, y, z, f) => {
+    const len = Math.hypot(x - st.x, y - st.y, z - st.z);
+    if (len < 1e-9) return;
+    moves.push({ kind, line: ln, x0: st.x, y0: st.y, z0: st.z, x1: x, y1: y, z1: z,
+      f: kind === 'rapid' ? RAPID : f, len, tool: st.tool, rpm: st.rpm, spin: st.spin });
+    st.x = x; st.y = y; st.z = z;
+  };
+  const evt = (kind, dur, extra) => {
+    moves.push(Object.assign({ kind, line: ln, x0: st.x, y0: st.y, z0: st.z, x1: st.x, y1: st.y, z1: st.z,
+      len: 0, dur, tool: st.tool, rpm: st.rpm, spin: st.spin }, extra || {}));
+  };
+  const feedNow = () => {
+    const f = st.perRev ? st.feed * st.rpm : st.feed;
+    if (!(f > 0)) { warn('Feed (F) belum diatur, dipakai 100 mm/menit'); return 100; }
+    return f;
+  };
+
+  // Siklus bor generik: dipakai G81/G82/G83 (FANUC) dan CYCLE81/82/83 (SIEMENS)
+  const drill = (o, f) => {
+    if (!(o.zE < o.zR)) { warn('Kedalaman bor harus di bawah bidang R'); return; }
+    lin('rapid', st.x, st.y, o.zR);
+    if (!(o.peck > 0)) {
+      lin('feed', st.x, st.y, o.zE, f);
+    } else {
+      let depth = o.zS, first = true, step = o.first || o.peck;
+      while (depth > o.zE + 1e-9) {
+        const prev = depth;
+        depth = Math.max(o.zE, depth - step);
+        if (!first) lin('rapid', st.x, st.y, Math.min(o.zR, prev + o.clr));
+        lin('feed', st.x, st.y, depth, f);
+        first = false;
+        if (depth > o.zE + 1e-9) lin('rapid', st.x, st.y, o.zR);
+        step = Math.max(0.5, step - o.degr);
+      }
+    }
+    if (o.dwell > 0) evt('dwell', o.dwell);
+    lin('rapid', st.x, st.y, o.zRet);
+  };
+  const runFanucCycle = (tx, ty) => {
+    const c = st.cycle;
+    if (c.R === undefined || c.Z === undefined) { warn('Siklus G' + c.g + ' butuh nilai R dan Z'); return; }
+    const zR = st.abs ? c.R : c.init + c.R;
+    const zE = st.abs ? c.Z : zR + c.Z;
+    lin('rapid', tx, ty, st.z);
+    let peck = 0;
+    if (c.g === 83) { peck = c.Q || 0; if (!(peck > 0)) warn('G83 butuh Q > 0, dijalankan sebagai G81'); }
+    drill({ zR, zS: zR, zE, peck, first: peck, degr: 0, dwell: c.g === 82 ? (c.P || 0) / 1000 : 0,
+      zRet: st.r98 ? c.init : zR, clr: 1 }, feedNow());
+  };
+  const runSiemens = (name, a) => {
+    const g = (i, d) => Number.isFinite(a[i]) ? a[i] : d;
+    const rtp = g(0, NaN), rfp = g(1, 0), sd = g(2, 0);
+    if (!Number.isFinite(rtp)) { warn(name + ': bidang pengembalian RTP belum diisi'); return; }
+    let dp = g(3, NaN); const dpr = g(4, NaN);
+    if (!Number.isFinite(dp)) dp = Number.isFinite(dpr) ? rfp - Math.abs(dpr) : NaN;
+    if (!Number.isFinite(dp)) { warn(name + ': kedalaman (DP/DPR) belum diisi'); return; }
+    if (st.z < rtp - 1e-9) lin('rapid', st.x, st.y, rtp);
+    const o = { zR: rfp + sd, zS: rfp + sd, zE: dp, peck: 0, first: 0, degr: 0, dwell: 0, zRet: rtp, clr: 1 };
+    if (name === 'CYCLE82') o.dwell = g(5, 0);
+    if (name === 'CYCLE83') {
+      const fdep = g(5, NaN), fdpr = g(6, NaN);
+      let first = Number.isFinite(fdpr) && fdpr !== 0 ? Math.abs(fdpr) : (Number.isFinite(fdep) ? rfp - fdep : NaN);
+      if (!(first > 0)) { warn('CYCLE83: kedalaman bor pertama (FDEP/FDPR) belum diisi'); first = rfp - dp; }
+      o.zS = rfp; o.peck = first; o.first = first; o.degr = Math.max(0, g(7, 0)); o.dwell = g(8, 0);
+    }
+    drill(o, feedNow());
+  };
+
+  const arcMove = (cw, t, ax, scale) => {
+    const sx = st.x, sy = st.y, sz = st.z;
+    let cx, cy;
+    if ('I' in ax || 'J' in ax) { cx = sx + (ax.I || 0) * scale; cy = sy + (ax.J || 0) * scale; }
+    else if ('R' in ax) {
+      const R = ax.R * scale, dx = t.x - sx, dy = t.y - sy, d = Math.hypot(dx, dy);
+      if (d < 1e-9) { warn('Busur dengan R butuh titik akhir berbeda dari titik awal'); return; }
+      let Rr = R;
+      if (Math.abs(Rr) < d / 2 - 1e-6) { warn('Radius busur terlalu kecil, disesuaikan'); Rr = Math.sign(Rr || 1) * d / 2; }
+      const h = Math.sqrt(Math.max(0, Rr * Rr - d * d / 4));
+      const sgn = (cw ? -1 : 1) * (Rr > 0 ? 1 : -1);
+      cx = (sx + t.x) / 2 + (-dy / d) * h * sgn; cy = (sy + t.y) / 2 + (dx / d) * h * sgn;
+    } else { warn('G2/G3 tanpa I/J/R, dijalankan sebagai garis lurus'); lin('feed', t.x, t.y, t.z, feedNow()); return; }
+    const r0 = Math.hypot(sx - cx, sy - cy), r1 = Math.hypot(t.x - cx, t.y - cy);
+    if (r0 < 1e-6) { warn('Radius busur nol'); lin('feed', t.x, t.y, t.z, feedNow()); return; }
+    const a0 = Math.atan2(sy - cy, sx - cx), a1 = Math.atan2(t.y - cy, t.x - cx);
+    let da = a1 - a0;
+    if (cw) { if (da >= -1e-9) da -= 2 * Math.PI; } else { if (da <= 1e-9) da += 2 * Math.PI; }
+    const stepA = clamp(r0 > 0.05 ? 2 * Math.acos(Math.max(0, 1 - Math.min(0.9, 0.01 / r0))) : 0.3, 0.02, 0.15);
+    const n = Math.max(2, Math.ceil(Math.abs(da) / stepA));
+    const f = feedNow();
+    for (let k = 1; k <= n; k++) {
+      const u = k / n, a = a0 + da * u, r = r0 + (r1 - r0) * u;
+      if (k === n) lin('feed', t.x, t.y, t.z, f);
+      else lin('feed', cx + r * Math.cos(a), cy + r * Math.sin(a), sz + (t.z - sz) * u, f);
+    }
+  };
+
+  for (ln = 0; ln < lines.length && !st.ended; ln++) {
+    let s = lines[ln];
+    if (dialect === 'fanuc') s = s.replace(/\([^)]*\)/g, ' ');
+    const sc = s.indexOf(';'); if (sc >= 0) s = s.slice(0, sc);
+    s = s.trim().toUpperCase();
+    if (!s || s === '%') continue;
+    if (s[0] === '/') s = s.slice(1).trim();
+    s = s.replace(/^O\d+\s*/, '').replace(/^N\d+\s*/, '');
+    if (!s) continue;
+    if (s.indexOf('#') >= 0 || /\bR\d+\s*=/.test(s)) { warn('Variabel/makro belum didukung, baris dilewati'); continue; }
+    if (dialect === 'siemens') {
+      s = s.replace(/\bT\s*=\s*"?(\d+)"?/, 'T$1');
+      if (/^MCALL\s*$/.test(s)) { st.mcall = null; continue; }
+      const mm = s.match(/^(MCALL\s+)?(CYCLE8[123])\s*\(([^)]*)\)\s*$/);
+      if (mm) {
+        const args = mm[3].split(',').map(t => { t = t.trim(); return t === '' ? NaN : Number(t); });
+        if (mm[1]) st.mcall = { name: mm[2], args }; else runSiemens(mm[2], args);
+        continue;
+      }
+      if (/CYCLE|MCALL/.test(s)) { warn('Siklus Siemens ini belum didukung (hanya CYCLE81/82/83)'); continue; }
+    }
+
+    const g = [], m = [], ax = {};
+    const re = /([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/g;
+    let w;
+    while ((w = re.exec(s))) {
+      const c = w[1], v = parseFloat(w[2]);
+      if (c === 'G') g.push(Math.round(v * 10) / 10);
+      else if (c === 'M') m.push(Math.round(v));
+      else if ('XYZIJKRQP'.indexOf(c) >= 0) ax[c] = v;
+      else if (c === 'F') st.feed = v * (st.inch ? 25.4 : 1);
+      else if (c === 'S') st.rpm = v;
+      else if (c === 'T') st.pend = Math.round(v);
+      else if ('NODHL'.indexOf(c) >= 0) { /* nomor blok, offset: diabaikan */ }
+      else warn('Alamat ' + c + ' diabaikan');
+    }
+    const has = k => k in ax;
+    let scale = st.inch ? 25.4 : 1, gMotion = false, home = false, dwell = false, cyc = false;
+
+    for (const gv of g) {
+      switch (gv) {
+        case 0: case 1: case 2: case 3: st.motion = gv; gMotion = true; st.cycle = null; break;
+        case 4: dwell = true; break;
+        case 17: break;
+        case 18: case 19: warn('Bidang G' + gv + ' belum didukung'); break;
+        case 20: st.inch = true; scale = 25.4; break;
+        case 21: st.inch = false; scale = 1; break;
+        case 28: home = true; break;
+        case 40: case 43: case 49: case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 54.1: case 61: case 64: break;
+        case 41: case 42: warn('Kompensasi radius G' + gv + ' belum didukung, diabaikan'); break;
+        case 80: st.cycle = null; break;
+        case 81: case 82: case 83: st.cycle = { g: gv, init: st.z }; cyc = true; break;
+        case 90: st.abs = true; break;
+        case 91: st.abs = false; break;
+        case 94: st.perRev = false; break;
+        case 95: st.perRev = true; break;
+        case 98: st.r98 = true; break;
+        case 99: st.r98 = false; break;
+        default: warn('Kode G' + gv + ' tidak dikenal, diabaikan');
+      }
+    }
+    let stop = false, endProg = false;
+    for (const mv of m) {
+      switch (mv) {
+        case 3: case 4: st.spin = true; break;
+        case 5: st.spin = false; break;
+        case 6: {
+          let t = st.pend != null ? st.pend : st.tool;
+          if (!TOOLS[t]) { warn('Pahat T' + t + ' tidak ada di tabel, dipakai T1'); t = 1; }
+          st.spin = false;
+          evt('tool', TOOLCHANGE_S, { tool: t });
+          st.tool = t; st.pend = null;
+          break;
+        }
+        case 8: case 9: case 1: case 98: case 99: break;
+        case 0: stop = true; break;
+        case 2: case 30: endProg = true; break;
+        default: warn('Kode M' + mv + ' tidak dikenal, diabaikan');
+      }
+    }
+    if (st.cycle) {
+      if (has('R')) st.cycle.R = ax.R * scale;
+      if (has('Z')) st.cycle.Z = ax.Z * scale;
+      if (has('Q')) st.cycle.Q = ax.Q * scale;
+      if (has('P')) st.cycle.P = ax.P;
+    }
+    const pick = k => has(k) ? (st.abs ? ax[k] * scale : st[k.toLowerCase()] + ax[k] * scale) : st[k.toLowerCase()];
+    const hasXY = has('X') || has('Y'), hasXYZ = hasXY || has('Z');
+
+    if (home) {
+      const all = !hasXYZ;
+      if (all || has('Z')) lin('rapid', st.x, st.y, HOME.z);
+      if (all || hasXY) lin('rapid', has('X') || all ? HOME.x : st.x, has('Y') || all ? HOME.y : st.y, st.z);
+    } else if (dwell) {
+      const t = has('X') ? ax.X : has('P') ? ax.P / 1000 : 0;
+      if (t > 0) evt('dwell', t);
+    } else if (st.cycle) {
+      if (hasXY || cyc) runFanucCycle(pick('X'), pick('Y'));
+    } else if (st.mcall && hasXY) {
+      const rtp = st.mcall.args[0];
+      if (Number.isFinite(rtp) && st.z < rtp) lin('rapid', st.x, st.y, rtp);
+      lin('rapid', pick('X'), pick('Y'), st.z);
+      runSiemens(st.mcall.name, st.mcall.args);
+    } else if (hasXYZ) {
+      const t = { x: pick('X'), y: pick('Y'), z: pick('Z') };
+      if (st.motion === 0) lin('rapid', t.x, t.y, t.z);
+      else if (st.motion === 1) lin('feed', t.x, t.y, t.z, feedNow());
+      else arcMove(st.motion === 2, t, ax, scale);
+    }
+    if (stop) evt('stop', 0);
+    if (endProg) { evt('end', 0); st.ended = true; }
+  }
+  if (!moves.length || moves[moves.length - 1].kind !== 'end') { ln = Math.max(0, lines.length - 1); evt('end', 0); }
+
+  // Waktu nominal dan statistik
+  let T = 0, feedD = 0, rapidD = 0;
+  for (const mv of moves) {
+    mv.t0 = T;
+    if (mv.kind === 'rapid') { mv.dur = mv.len / RAPID * 60; rapidD += mv.len; }
+    else if (mv.kind === 'feed') { mv.dur = mv.len / mv.f * 60; feedD += mv.len; }
+    T += mv.dur || 0;
+  }
+  return { moves, warns, stats: { count: moves.length, time: T, feedD, rapidD } };
+}
+
+/* ===================================================================
+   Contoh program
+   =================================================================== */
+function genDemo(dialect, withWave) {
+  const sie = dialect === 'siemens';
+  const L = [];
+  const P = s => L.push(s);
+  const C = t => P(sie ? '; ' + t : '(' + t + ')');
+  const F = n => { if (Math.abs(n) < 5e-4) n = 0; return n.toFixed(3).replace(/0+$/, ''); };
+  const toolChange = (t, rpm, x, y) => {
+    if (!sie) { P('G91 G28 Z0.'); P('G90'); P('T' + t + ' M6'); P('G0 G90 G54 X' + F(x) + ' Y' + F(y) + ' S' + rpm + ' M3'); P('G43 H' + t + ' Z30.'); }
+    else { P('G0 Z40'); P('T' + t); P('M6'); P('D1'); P('G0 X' + F(x) + ' Y' + F(y) + ' S' + rpm + ' M3'); P('Z30'); }
+  };
+  if (sie) { C('DEMO PLAT ALUMINIUM 100X100X20 (SIEMENS)'); C('T4 FACE D25 / T1 ENDMILL D10 / T3 BOR D6 / T2 BALL D6'); P('G17 G90 G94 G54 G40'); }
+  else { P('%'); P('O1001 (DEMO PLAT ALUMINIUM 100X100X20)'); C('T4 FACE D25 / T1 ENDMILL D10 / T3 BOR D6 / T2 BALL D6'); P('G21 G17 G40 G49 G80 G90 G54'); }
+
+  C('FACING 0.5 MM, FACE MILL D25');
+  toolChange(4, 3500, -70, -40);
+  P('G0 Z5.'); P('G1 Z-0.5 F600'); P('G1 X70. F1500');
+  for (const [y, x] of [[-20, -70], [0, 70], [20, -70], [40, 70]]) { P('Y' + F(y)); P('X' + F(x)); }
+  P('G0 Z30.');
+
+  C('KANTONG PERSEGI 38X38, DALAM 4 MM (2 LEVEL), ENDMILL D10');
+  toolChange(1, 8000, -39, 11);
+  P('G0 Z5.');
+  const rows = [11, 16, 21, 26, 31, 36, 39];
+  [-2, -4].forEach((z, li) => {
+    if (li === 0) P('G1 Z' + F(z) + ' F300');
+    else { P('G0 Z2.'); P('G0 X-39. Y11.'); P('G0 Z-1.7'); P('G1 Z' + F(z) + ' F300'); }
+    P('G1 X-11. F1200');
+    for (let k = 1; k < rows.length; k++) { P('Y' + F(rows[k])); P('X' + (k % 2 ? '-39.' : '-11.')); }
+  });
+  P('G0 Z2.');
+
+  C('KANTONG BULAT D30, DALAM 4 MM, ENDMILL D10');
+  P('G0 X25. Y25.');
+  [-2, -4].forEach((z, li) => {
+    if (li === 0) P('G1 Z' + F(z) + ' F300'); else { P('G0 Z-1.7'); P('G1 Z' + F(z) + ' F300'); }
+    P('G1 X30. F1000'); P('G3 X30. Y25. I-5. J0.'); P('G1 X35.'); P('G3 X35. Y25. I-10. J0.'); P('G1 X25. Y25.');
+    P('G0 Z2.');
+  });
+  P('G0 Z30.');
+
+  C('BOR 4 LUBANG D6, SIKLUS PECK');
+  toolChange(3, 3000, -36, 0);
+  if (!sie) {
+    P('G98 G83 X-36. Y0. Z-14. R2. Q4. F250'); P('X-12.'); P('X12.'); P('X36.'); P('G80');
+  } else {
+    P('F250'); P('MCALL CYCLE83(30,0,2,-14,,-4,,0,0,0,1,1)'); P('X-36 Y0'); P('X-12'); P('X12'); P('X36'); P('MCALL');
+  }
+  P('G0 Z30.');
+
+  if (withWave) {
+    C('PERMUKAAN GELOMBANG 3D, BALL NOSE D6');
+    toolChange(2, 10000, -40, -42);
+    const surf = (x, y) => -1.8 + Math.sin(0.38 * x) * Math.cos(0.38 * (y + 26));
+    P('G0 Z5.');
+    const ys = []; for (let y = -42; y < -10.5; y += 1.2) ys.push(y); ys.push(-10);
+    const nx = 54, x0 = -40, x1 = 40;
+    P('G1 Z' + F(surf(x0, ys[0])) + ' F400');
+    ys.forEach((y, k) => {
+      for (let i = 0; i <= nx; i++) {
+        if (k === 0 && i === 0) continue;
+        const x = (k % 2 === 0) ? x0 + (x1 - x0) * i / nx : x1 - (x1 - x0) * i / nx;
+        P('G1 X' + F(x) + ' Y' + F(y) + ' Z' + F(surf(x, y)) + (k === 0 && i === 1 ? ' F1200' : ''));
+      }
+    });
+    P('G0 Z30.');
+  }
+  C('SELESAI');
+  if (!sie) { P('G0 Z40.'); P('M5'); P('G91 G28 Z0.'); P('G28 X0. Y0.'); P('G90'); P('M30'); P('%'); }
+  else { P('G0 Z40'); P('M5'); P('G0 X0 Y0'); P('M30'); }
+
+  if (sie) { let n = 10; return L.map(l => l.startsWith(';') ? l : 'N' + (n += 10) + ' ' + l).join('\n'); }
+  return L.join('\n');
+}
+const SAMPLES = [
+  { id: 'f-full', label: 'FANUC · Demo lengkap (facing, kantong, bor G83, 3D)', dialect: 'fanuc', text: () => genDemo('fanuc', true) },
+  { id: 'f-fast', label: 'FANUC · Demo cepat (tanpa permukaan 3D)', dialect: 'fanuc', text: () => genDemo('fanuc', false) },
+  { id: 's-full', label: 'SIEMENS · Demo lengkap (CYCLE83 + MCALL)', dialect: 'siemens', text: () => genDemo('siemens', true) },
+  { id: 'f-alarm', label: 'FANUC · Uji alarm (G0 menabrak material)', dialect: 'fanuc', text: () => [
+    '%', 'O1002 (UJI ALARM: RAPID MENABRAK MATERIAL)', 'G21 G17 G40 G49 G80 G90 G54', 'T1 M6',
+    'G0 G90 G54 X0. Y0. S6000 M3', 'G43 H1 Z30.', 'G0 Z5.', '(SALAH: SEHARUSNYA G1 DENGAN FEED)', 'G0 Z-3.', 'G0 Z30.', 'M30', '%'].join('\n') }
+];
+
+/* ===================================================================
+   Adegan 3D
+   =================================================================== */
+let renderer, scene, camera, controls;
+const view = $('view');
+function fatal() { $('fatal').style.display = 'grid'; }
+if (typeof THREE === 'undefined' || !THREE.OrbitControls) { fatal(); return; }
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+} catch (e) { fatal(); return; }
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.86;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setClearColor(0x000000, 0);
+view.appendChild(renderer.domElement);
+
+scene = new THREE.Scene();
+camera = new THREE.PerspectiveCamera(32, 1, 5, 4000);
+camera.up.set(0, 0, 1);
+camera.position.set(175, -250, 175);
+controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 5);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minDistance = 70; controls.maxDistance = 1500;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.screenSpacePanning = true;
+controls.update();
+
+// Lingkungan studio buatan sendiri untuk pantulan logam
+(function makeEnv() {
+  const s = new THREE.Scene();
+  const sg = new THREE.SphereGeometry(60, 48, 24); sg.rotateX(Math.PI / 2);
+  const p = sg.attributes.position, cols = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const t = p.getZ(i) / 60;
+    let r, g, b;
+    if (t > 0) { const k = Math.pow(t, 0.7); r = 0.15 + 0.28 * k; g = 0.18 + 0.33 * k; b = 0.23 + 0.42 * k; }
+    else { const k = Math.pow(-t, 0.6); r = 0.15 - 0.11 * k; g = 0.18 - 0.13 * k; b = 0.23 - 0.16 * k; }
+    cols[i * 3] = r; cols[i * 3 + 1] = g; cols[i * 3 + 2] = b;
+  }
+  sg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  s.add(new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const panel = (w, h, pos, rgb) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(rgb[0], rgb[1], rgb[2]), side: THREE.DoubleSide }));
+    m.position.set(pos[0], pos[1], pos[2]); m.lookAt(0, 0, 0); s.add(m);
+  };
+  panel(34, 22, [-14, -20, 46], [9, 9, 9.6]);
+  panel(8, 42, [-48, -8, 14], [5, 5.4, 6.2]);
+  panel(8, 42, [46, -14, 10], [4, 4.4, 5.2]);
+  panel(40, 10, [0, 50, 18], [4.6, 3.8, 3]);
+  panel(26, 6, [0, -48, -6], [1.3, 1.4, 1.6]);
+  panel(10, 10, [30, 30, 40], [3.2, 4, 5]);
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(s, 0.03).texture;
+  pm.dispose();
+})();
+
+const key = new THREE.DirectionalLight(0xfff1e0, 1.6);
+key.position.set(-190, -240, 380);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -230, right: 230, top: 230, bottom: -230, near: 80, far: 1000 });
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.7;
+scene.add(key);
+scene.add(new THREE.HemisphereLight(0xbcd4ff, 0x1a1f26, 0.3));
+const rim = new THREE.DirectionalLight(0x6fe7da, 0.9); rim.position.set(220, 260, 140); scene.add(rim);
+
+// Lantai: bayangan lembut + cahaya radial
+const floorZ = -115.5;
+const floorShadow = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.ShadowMaterial({ opacity: 0.5 }));
+floorShadow.position.z = floorZ; floorShadow.receiveShadow = true; scene.add(floorShadow);
+(function () {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d'); const g = x.createRadialGradient(128, 128, 10, 128, 128, 128);
+  g.addColorStop(0, 'rgba(90,120,140,.55)'); g.addColorStop(.55, 'rgba(40,60,75,.25)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1100, 1100), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+  m.position.z = floorZ - 0.2; scene.add(m);
+})();
+
+/* ---------- Material ---------- */
+const MAT = {
+  paint: new THREE.MeshStandardMaterial({ color: 0xbfc5cc, metalness: 0.2, roughness: 0.46 }),
+  paintDark: new THREE.MeshStandardMaterial({ color: 0x20262d, metalness: 0.45, roughness: 0.5 }),
+  accent: new THREE.MeshStandardMaterial({ color: 0xf26b00, metalness: 0.25, roughness: 0.4 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0xb4bbc4, metalness: 1, roughness: 0.26 }),
+  darkSteel: new THREE.MeshStandardMaterial({ color: 0x3a4048, metalness: 0.95, roughness: 0.38 }),
+  table: new THREE.MeshStandardMaterial({ color: 0x59616b, metalness: 0.95, roughness: 0.36 }),
+  vise: new THREE.MeshStandardMaterial({ color: 0x0f2c4a, metalness: 0.5, roughness: 0.46 }),
+  stock: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.92, roughness: 0.34 }),
+  stockSide: new THREE.MeshStandardMaterial({ color: 0x6d737b, metalness: 0.9, roughness: 0.5, side: THREE.DoubleSide })
+};
+
+function shadowed(m) { m.castShadow = true; m.receiveShadow = true; return m; }
+function box(w, d, h, mat, x, y, z, parent) {
+  const m = shadowed(new THREE.Mesh(new THREE.BoxGeometry(w, d, h), mat));
+  m.position.set(x, y, z); if (parent) parent.add(m); return m;
+}
+function cyl(rt, rb, h, mat, x, y, z, parent, seg) {
+  const g = new THREE.CylinderGeometry(rt, rb, h, seg || 48); g.rotateX(Math.PI / 2);
+  const m = shadowed(new THREE.Mesh(g, mat)); m.position.set(x, y, z); if (parent) parent.add(m); return m;
+}
+function decal(text, w, h) {
+  const c = document.createElement('canvas'); c.width = 512; c.height = Math.round(512 * h / w);
+  const x = c.getContext('2d');
+  x.fillStyle = '#1b2128'; x.fillRect(0, 0, c.width, c.height);
+  x.fillStyle = '#ff8a1f'; x.fillRect(0, 0, 14, c.height);
+  x.fillStyle = '#e8edf2'; x.font = '700 ' + Math.round(c.height * 0.5) + 'px Barlow, Arial, sans-serif'; x.textBaseline = 'middle';
+  x.fillText(text, 34, c.height / 2 + 2);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
+  return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, toneMapped: false }));
+}
+
+/* ---------- Meja, ragum, rangka mesin ---------- */
+const fixture = new THREE.Group(); scene.add(fixture);
+const machineStatic = new THREE.Group(); scene.add(machineStatic);
+box(300, 300, 8, MAT.table, 0, 0, -49, fixture);
+for (const y of [-100, -50, 0, 50, 100]) box(300, 7, 1.2, MAT.paintDark, 0, y, -44.7, fixture);
+box(156, 120, 10, MAT.vise, 0, 0, -40, fixture);
+for (const j of JAWS) {
+  const cx = (j.x0 + j.x1) / 2;
+  box(j.x1 - j.x0, j.y1 - j.y0, j.z1 - j.z0, MAT.vise, cx, 0, (j.z0 + j.z1) / 2, fixture);
+  const sx = j.x0 > 0 ? j.x0 + 0.02 : j.x1 - 0.02;
+  box(0.6, 100, 14, MAT.steel, sx + (j.x0 > 0 ? 0.3 : -0.3), 0, -19, fixture);       // sisipan rahang baja
+}
+box(92, 100, 15, MAT.steel, 0, 0, -27.5, fixture);                                       // paralel di bawah benda kerja
+{ // tuas ragum: batang ulir ke arah +X dengan pegangan bola oranye
+  const sg = new THREE.CylinderGeometry(5, 5, 60, 24); sg.rotateZ(Math.PI / 2);
+  const sc = shadowed(new THREE.Mesh(sg, MAT.darkSteel)); sc.position.set(105, 0, -28); fixture.add(sc);
+  const hg = new THREE.CylinderGeometry(2.6, 2.6, 56, 16);
+  const hd = shadowed(new THREE.Mesh(hg, MAT.steel)); hd.position.set(137, 0, -28); fixture.add(hd);
+  hd.rotation.x = 0;
+  for (const sy of [-1, 1]) { const bl = shadowed(new THREE.Mesh(new THREE.SphereGeometry(5.5, 24, 16), MAT.accent)); bl.position.set(137, sy * 28, -28); fixture.add(bl); }
+  hd.rotation.set(0, 0, 0);
+}
+box(400, 380, 62, MAT.paint, 0, 0, -84, machineStatic);                                  // dasar mesin
+box(404, 384, 14, MAT.paintDark, 0, 0, -108, machineStatic);
+for (const sx of [-1, 1]) {
+  box(52, 380, 18, MAT.darkSteel, sx * 170, 0, -44, machineStatic);                      // rel Y
+  box(10, 380, 2, MAT.steel, sx * 170, 0, -34.5, machineStatic);
+}
+box(300, 4, 40, MAT.paintDark, 0, -192, -84, machineStatic);
+
+/* ---------- Gantri: portal (Y) > kereta (X) > ram (Z) ---------- */
+const portal = new THREE.Group(); scene.add(portal);
+const carriage = new THREE.Group(); portal.add(carriage);
+const ram = new THREE.Group(); carriage.add(ram);
+const machineMoving = [];                       // bagian struktur yang bisa disembunyikan
+const mm = m => { machineMoving.push(m); return m; };
+for (const sx of [-1, 1]) {
+  mm(box(48, 96, 30, MAT.darkSteel, sx * 170, 0, -20, portal));
+  mm(box(40, 90, 215, MAT.paint, sx * 170, 0, 87, portal));
+  mm(box(42, 92, 8, MAT.accent, sx * 170, 0, 195, portal));
+}
+const beam = mm(box(400, 90, 92, MAT.paint, 0, 0, 160, portal));
+mm(box(398, 2, 8, MAT.accent, 0, -45.1, 188, portal));
+mm(box(398, 2, 4, MAT.darkSteel, 0, -45.1, 135, portal));
+const dec = decal('CNC-SIM 3X', 70, 14); dec.rotation.x = Math.PI / 2; dec.position.set(-130, -45.4, 160); portal.add(mm(dec));
+const rail = mm(box(380, 6, 10, MAT.steel, 0, -47, 172, portal));
+mm(box(94, 134, 78, MAT.paintDark, 0, 0, 160, carriage));          // blok kereta, tetap di Z
+mm(box(94, 4, 78, MAT.accent, 0, -67.5, 160, carriage));
+{ // menara lampu sinyal di atas balok
+  const base = mm(cyl(7, 7, 6, MAT.darkSteel, -120, 0, 209, portal, 20));
+  const mk = (c, z) => { const m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.08, roughness: 0.3, metalness: 0 });
+    mm(cyl(6, 6, 9, m, -120, 0, z, portal, 20)); return m; };
+  var lampRed = mk(0xff4040, 216), lampAmb = mk(0xffb02e, 225), lampGrn = mk(0x35e08a, 234);
+}
+// Ram: batang, hidung spindel, dudukan pahat
+const ramBody = [];
+const rb = a => { ramBody.push(a); mm(a); return a; };
+rb(box(66, 66, 112, MAT.paint, 0, 0, 156, ram));
+rb(box(68, 68, 5, MAT.darkSteel, 0, 0, 108, ram));
+rb(box(2, 40, 90, MAT.paintDark, 34, 0, 160, ram));
+rb(cyl(28, 28, 26, MAT.darkSteel, 0, 0, 87, ram, 40));
+rb(cyl(30, 30, 3, MAT.accent, 0, 0, 100.5, ram, 40));
+// Dudukan BT dan mur collet (tidak berputar visualnya)
+const toolHolder = new THREE.Group(); ram.add(toolHolder);
+cyl(20, 20, 12, MAT.steel, 0, 0, 62, toolHolder, 40);
+cyl(31, 31, 5, MAT.darkSteel, 0, 0, 70.5, toolHolder, 40);
+cyl(17, 11, 18, MAT.darkSteel, 0, 0, 47, toolHolder, 36);
+cyl(17.2, 17.2, 2.2, MAT.steel, 0, 0, 55, toolHolder, 36);
+{ for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; box(2, 4, 6, MAT.steel, Math.cos(a) * 15, Math.sin(a) * 15, 44, toolHolder).rotation.z = a; } }
+
+/* ---------- Pahat ---------- */
+function fluteTexture(repeatX) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'); x.fillStyle = '#7d8793'; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = '#1e242b'; x.lineWidth = 20;
+  for (let k = -2; k <= 3; k++) { x.beginPath(); x.moveTo(k * 64, 128); x.lineTo(k * 64 + 128, 0); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeatX, 1); t.anisotropy = 4; t.encoding = THREE.sRGBEncoding;
+  return t;
+}
+const toolSpin = new THREE.Group(); toolHolder.add(toolSpin);
+function setToolVisual(id) {
+  const T = TOOLS[id] || TOOLS[1];
+  while (toolSpin.children.length) { const o = toolSpin.children.pop(); o.traverse(n => { if (n.geometry) n.geometry.dispose(); if (n.material && n.material.dispose && !Object.values(MAT).includes(n.material)) n.material.dispose(); }); }
+  const r = T.d / 2;
+  const tint = { flat: 0xc5cbd3, ball: 0x4b5262, drill: 0xd0a43a, face: 0xc5cbd3 }[T.type];
+  if (T.type === 'face') {
+    const body = cyl(r, r - 1.5, 14, new THREE.MeshStandardMaterial({ color: 0x515962, metalness: 0.95, roughness: 0.34 }), 0, 0, 7, toolSpin, 64);
+    const neck = cyl(11, 11, 24, MAT.darkSteel, 0, 0, 26, toolSpin, 36);
+    const imat = new THREE.MeshStandardMaterial({ color: 0xd9b24a, metalness: 0.9, roughness: 0.25 });
+    for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2; const ins = box(5, 4, 3.4, imat, Math.cos(a) * (r - 1.3), Math.sin(a) * (r - 1.3), 1.7, toolSpin); ins.rotation.z = a; }
+  } else {
+    const fl = 20;
+    const fm = new THREE.MeshStandardMaterial({ color: tint, map: fluteTexture(T.type === 'ball' ? 2 : 4), bumpMap: fluteTexture(T.type === 'ball' ? 2 : 4), bumpScale: 1.4, metalness: 0.9, roughness: 0.3 });
+    if (T.type === 'drill') {
+      const h = r * 0.6009;
+      const cg = new THREE.ConeGeometry(r, h, 48); cg.rotateX(-Math.PI / 2);
+      const cone = shadowed(new THREE.Mesh(cg, fm)); cone.position.z = h / 2; toolSpin.add(cone);
+      cyl(r, r, fl - h, fm, 0, 0, h + (fl - h) / 2, toolSpin, 40);
+    } else {
+      if (T.type === 'ball') { const sp = shadowed(new THREE.Mesh(new THREE.SphereGeometry(r, 40, 24), fm)); sp.position.z = r; toolSpin.add(sp); cyl(r, r, fl - r, fm, 0, 0, r + (fl - r) / 2, toolSpin, 40); }
+      else cyl(r, r, fl, fm, 0, 0, fl / 2, toolSpin, 40);
+    }
+    cyl(r, r, 22, MAT.steel, 0, 0, fl + 11, toolSpin, 36);     // tangkai
+  }
+}
+
+/* ---------- Lintasan alat (preview) ---------- */
+let pathPreview = null, pathDone = null, segBefore = [];
+function buildPath(moves) {
+  for (const o of [pathPreview, pathDone]) if (o) { scene.remove(o); o.geometry.dispose(); }
+  const segs = moves.filter(m => m.kind === 'feed' || m.kind === 'rapid');
+  const pos = new Float32Array(segs.length * 6), c1 = new Float32Array(segs.length * 6), c2 = new Float32Array(segs.length * 6);
+  segBefore = new Array(moves.length + 1); let k = 0;
+  moves.forEach((m, i) => {
+    segBefore[i] = k;
+    if (m.kind !== 'feed' && m.kind !== 'rapid') return;
+    pos.set([m.x0, m.y0, m.z0, m.x1, m.y1, m.z1], k * 6);
+    const rp = m.kind === 'rapid';
+    const a = rp ? [0, 0, 0] : [0.12, 0.62, 0.58], b = rp ? [0.42, 0.28, 0.08] : [0.45, 0.95, 0.9];
+    for (let v = 0; v < 2; v++) { c1.set(a, k * 6 + v * 3); c2.set(b, k * 6 + v * 3); }
+    k++;
+  });
+  segBefore[moves.length] = k;
+  const gp = new THREE.BufferAttribute(pos, 3);
+  const g1 = new THREE.BufferGeometry(); g1.setAttribute('position', gp); g1.setAttribute('color', new THREE.BufferAttribute(c1, 3));
+  const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', gp); g2.setAttribute('color', new THREE.BufferAttribute(c2, 3));
+  pathPreview = new THREE.LineSegments(g1, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.38, depthTest: false, blending: THREE.AdditiveBlending }));
+  pathDone = new THREE.LineSegments(g2, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, depthTest: false, blending: THREE.AdditiveBlending }));
+  pathPreview.renderOrder = 5; pathDone.renderOrder = 6; pathPreview.frustumCulled = pathDone.frustumCulled = false;
+  pathDone.geometry.setDrawRange(0, 0);
+  pathPreview.visible = pathDone.visible = showPath;
+  scene.add(pathPreview); scene.add(pathDone);
+}
+
+/* ---------- Benda kerja: heightmap (Z-map) ---------- */
+let G = null, stockMesh = null, sideMesh = null, N = 320;
+const UNC = [0.26, 0.28, 0.31], CUTC = [0.62, 0.645, 0.69];
+let colorMode = 'real';
+function buildStock(n) {
+  if (stockMesh) { scene.remove(stockMesh); stockMesh.geometry.dispose(); }
+  if (sideMesh) { scene.remove(sideMesh); sideMesh.geometry.dispose(); }
+  N = n; const V = N + 1, cs = STOCK.w / N;
+  const H = new Float32Array(V * V), CUT = new Float32Array(V * V), grain = new Float32Array(V * V);
+  const pos = new Float32Array(V * V * 3), nor = new Float32Array(V * V * 3), col = new Float32Array(V * V * 3);
+  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
+    const idx = j * V + i; pos[idx * 3] = -STOCK.half + i * cs; pos[idx * 3 + 1] = -STOCK.half + j * cs; nor[idx * 3 + 2] = 1;
+    grain[idx] = (Math.random() - 0.5) * 0.05;
+  }
+  const index = new Uint32Array(N * N * 6); let q = 0;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const a = j * V + i, b = a + 1, c = a + V, d = c + 1;
+    index[q++] = a; index[q++] = b; index[q++] = d; index[q++] = a; index[q++] = d; index[q++] = c;
+  }
+  const geo = new THREE.BufferGeometry();
+  const aPos = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+  const aNor = new THREE.BufferAttribute(nor, 3).setUsage(THREE.DynamicDrawUsage);
+  const aCol = new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', aPos); geo.setAttribute('normal', aNor); geo.setAttribute('color', aCol);
+  geo.setIndex(new THREE.BufferAttribute(index, 1));
+  stockMesh = shadowed(new THREE.Mesh(geo, MAT.stock)); stockMesh.frustumCulled = false; scene.add(stockMesh);
+
+  // Dinding samping: 4 jalur, atas mengikuti heightmap
+  const sp = new Float32Array(4 * V * 2 * 3), sn = new Float32Array(4 * V * 2 * 3), si = [];
+  const sides = [
+    { n: [0, -1, 0], p: i => [-STOCK.half + i * cs, -STOCK.half], h: i => i },
+    { n: [1, 0, 0], p: i => [STOCK.half, -STOCK.half + i * cs], h: i => i * V + N },
+    { n: [0, 1, 0], p: i => [STOCK.half - i * cs, STOCK.half], h: i => N * V + (N - i) },
+    { n: [-1, 0, 0], p: i => [-STOCK.half, STOCK.half - i * cs], h: i => (N - i) * V }
+  ];
+  sides.forEach((sd, s) => {
+    for (let i = 0; i <= N; i++) {
+      const xy = sd.p(i), base = (s * V + i) * 2;
+      sp.set([xy[0], xy[1], 0], base * 3); sp.set([xy[0], xy[1], -STOCK.t], (base + 1) * 3);
+      sn.set(sd.n, base * 3); sn.set(sd.n, (base + 1) * 3);
+      if (i < N) { const t0 = base, b0 = base + 1, t1 = base + 2, b1 = base + 3; si.push(b0, b1, t1, b0, t1, t0); }
+    }
+  });
+  const sgeo = new THREE.BufferGeometry();
+  const sPos = new THREE.BufferAttribute(sp, 3).setUsage(THREE.DynamicDrawUsage);
+  sgeo.setAttribute('position', sPos); sgeo.setAttribute('normal', new THREE.BufferAttribute(sn, 3)); sgeo.setIndex(si);
+  sideMesh = shadowed(new THREE.Mesh(sgeo, MAT.stockSide)); sideMesh.frustumCulled = false; scene.add(sideMesh);
+  G = { N, V, cs, H, CUT, grain, pos, nor, col, aPos, aNor, aCol, sPos, sp, sides, dj0: 1e9, dj1: -1, di0: 1e9, di1: -1, removed: 0 };
+  refreshMesh(true);
+}
+function colorAt(idx, h, out) {
+  if (colorMode === 'depth') {
+    const t = clamp(-h / STOCK.t, 0, 1);
+    const stops = [[0.0, 0.62, 0.68, 0.74], [0.12, 0.10, 0.72, 0.62], [0.45, 0.06, 0.30, 0.75], [1.0, 0.07, 0.03, 0.28]];
+    let k = 0; while (k < stops.length - 2 && t > stops[k + 1][0]) k++;
+    const a = stops[k], b = stops[k + 1], u = clamp((t - a[0]) / (b[0] - a[0]), 0, 1);
+    out[0] = a[1] + (b[1] - a[1]) * u; out[1] = a[2] + (b[2] - a[2]) * u; out[2] = a[3] + (b[3] - a[3]) * u;
+    return;
+  }
+  const c = G.CUT[idx], gr = G.grain[idx], dd = c > 0 ? 1 - 0.2 * clamp(-h / 9, 0, 1) : 1;
+  for (let k = 0; k < 3; k++) out[k] = ((UNC[k] + gr) * (1 - c) + CUTC[k] * c) * dd;
+}
+const tmpC = [0, 0, 0];
+function refreshMesh(full) {
+  if (!G) return;
+  let j0, j1, i0, i1;
+  if (full) { j0 = 0; j1 = G.N; i0 = 0; i1 = G.N; }
+  else { if (G.dj1 < 0) return; j0 = Math.max(0, G.dj0 - 1); j1 = Math.min(G.N, G.dj1 + 1); i0 = Math.max(0, G.di0 - 1); i1 = Math.min(G.N, G.di1 + 1); }
+  const { H, V, cs, pos, nor, col, N } = G;
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const idx = j * V + i, h = H[idx];
+      pos[idx * 3 + 2] = h;
+      const hl = H[idx - (i > 0 ? 1 : 0)], hr = H[idx + (i < N ? 1 : 0)], hd = H[idx - (j > 0 ? V : 0)], hu = H[idx + (j < N ? V : 0)];
+      const nx = (hl - hr) / ((i > 0 && i < N ? 2 : 1) * cs), ny = (hd - hu) / ((j > 0 && j < N ? 2 : 1) * cs);
+      const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
+      nor[idx * 3] = nx * inv; nor[idx * 3 + 1] = ny * inv; nor[idx * 3 + 2] = inv;
+      colorAt(idx, h, tmpC); col[idx * 3] = tmpC[0]; col[idx * 3 + 1] = tmpC[1]; col[idx * 3 + 2] = tmpC[2];
+    }
+  }
+  for (const a of [G.aPos, G.aNor, G.aCol]) {
+    if (full) a.updateRange.count = -1; else { a.updateRange.offset = j0 * V * 3; a.updateRange.count = (j1 - j0 + 1) * V * 3; }
+    a.needsUpdate = true;
+  }
+  // tepi samping mengikuti tinggi heightmap
+  G.sides.forEach((sd, s) => { for (let i = 0; i <= N; i++) G.sp[((s * V + i) * 2) * 3 + 2] = H[sd.h(i)]; });
+  G.sPos.needsUpdate = true;
+  G.dj0 = 1e9; G.dj1 = -1; G.di0 = 1e9; G.di1 = -1;
+}
+function recolorAll() {
+  if (!G) return;
+  for (let idx = 0; idx < G.V * G.V; idx++) { colorAt(idx, G.H[idx], tmpC); G.col[idx * 3] = tmpC[0]; G.col[idx * 3 + 1] = tmpC[1]; G.col[idx * 3 + 2] = tmpC[2]; }
+  G.aCol.updateRange.count = -1; G.aCol.needsUpdate = true;
+}
+function resetStock() {
+  G.H.fill(0); G.CUT.fill(0); G.removed = 0;
+  G.dj0 = 1e9; G.dj1 = -1; G.di0 = 1e9; G.di1 = -1;
+  refreshMesh(true);
+}
+
+// Menempelkan profil pahat pada heightmap. Mengembalikan volume terambil (mm³).
+function stamp(x, y, z, T) {
+  if (z >= 0) return 0;
+  const R = T.d / 2, R2 = R * R, { N, V, cs, H, CUT } = G, half = STOCK.half;
+  const i0 = Math.max(0, Math.ceil((x - R + half) / cs)), i1 = Math.min(N, Math.floor((x + R + half) / cs));
+  const j0 = Math.max(0, Math.ceil((y - R + half) / cs)), j1 = Math.min(N, Math.floor((y + R + half) / cs));
+  if (i0 > i1 || j0 > j1) return 0;
+  const type = T.type, floor = -STOCK.t; let rem = 0;
+  for (let j = j0; j <= j1; j++) {
+    const dy = -half + j * cs - y, dy2 = dy * dy, row = j * V;
+    for (let i = i0; i <= i1; i++) {
+      const dx = -half + i * cs - x, r2 = dx * dx + dy2;
+      if (r2 > R2) continue;
+      let zt;
+      if (type === 'ball') zt = z + R - Math.sqrt(R2 - r2);
+      else if (type === 'drill') zt = z + Math.sqrt(r2) * 0.6009;
+      else zt = z;
+      if (zt < floor) zt = floor;
+      const h = H[row + i];
+      if (h > zt) { rem += h - zt; H[row + i] = zt; CUT[row + i] = 1; }
+    }
+  }
+  if (j0 < G.dj0) G.dj0 = j0; if (j1 > G.dj1) G.dj1 = j1; if (i0 < G.di0) G.di0 = i0; if (i1 > G.di1) G.di1 = i1;
+  return rem * cs * cs;
+}
+function cutSegment(m, p0, p1, fast) {
+  const T = TOOLS[m.tool] || TOOLS[1], dist = p1 - p0; if (dist <= 0) return 0;
+  const step = G.cs * 0.7, n = Math.max(1, Math.ceil(dist / step));
+  let total = 0;
+  for (let k = 1; k <= n; k++) {
+    const u = (p0 + dist * k / n) / m.len;
+    const x = m.x0 + (m.x1 - m.x0) * u, y = m.y0 + (m.y1 - m.y0) * u, z = m.z0 + (m.z1 - m.z0) * u;
+    const v = stamp(x, y, z, T);
+    if (v > 0) {
+      total += v; G.removed += v;
+      if (!fast && v > 1e-4) {
+        if (m.kind === 'rapid') { raise('G0 (rapid) menabrak material pada baris ' + (m.line + 1), m.line); break; }
+        if (!m.spin) { raise('Pahat memotong tanpa spindel berputar, baris ' + (m.line + 1), m.line); break; }
+      }
+    }
+  }
+  return total;
+}
+
+/* ===================================================================
+   Serpihan
+   =================================================================== */
+const CH = 460, chPos = new Float32Array(CH * 3).fill(-9999), chVel = new Float32Array(CH * 3), chLife = new Float32Array(CH);
+let chHead = 0, showChips = true;
+const chGeo = new THREE.BufferGeometry(); chGeo.setAttribute('position', new THREE.BufferAttribute(chPos, 3));
+const chTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'); const g = x.createRadialGradient(16, 16, 1, 16, 16, 15);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(.7, '#d6dde6'); g.addColorStop(1, 'rgba(214,221,230,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
+const chips = new THREE.Points(chGeo, new THREE.PointsMaterial({ size: 4.2, map: chTex, transparent: true, depthWrite: false, sizeAttenuation: true, color: 0xe4eaf1 }));
+chips.frustumCulled = false; scene.add(chips);
+function emitChips(x, y, z, n, r) {
+  for (let k = 0; k < n; k++) {
+    const i = chHead; chHead = (chHead + 1) % CH;
+    const a = Math.random() * Math.PI * 2, sp = 50 + Math.random() * 150;
+    chPos[i * 3] = x + Math.cos(a) * r * 0.8; chPos[i * 3 + 1] = y + Math.sin(a) * r * 0.8; chPos[i * 3 + 2] = z + 0.6;
+    chVel[i * 3] = Math.cos(a) * sp * 0.6; chVel[i * 3 + 1] = Math.sin(a) * sp * 0.6; chVel[i * 3 + 2] = 50 + Math.random() * 150;
+    chLife[i] = 0.5 + Math.random() * 0.9;
+  }
+}
+function stepChips(dt) {
+  for (let i = 0; i < CH; i++) {
+    if (chLife[i] <= 0) continue;
+    chLife[i] -= dt; chVel[i * 3 + 2] -= 560 * dt;
+    chPos[i * 3] += chVel[i * 3] * dt; chPos[i * 3 + 1] += chVel[i * 3 + 1] * dt; chPos[i * 3 + 2] += chVel[i * 3 + 2] * dt;
+    if (chLife[i] <= 0 || chPos[i * 3 + 2] < -44) { chLife[i] = 0; chPos[i * 3 + 2] = -9999; }
+  }
+  chGeo.attributes.position.needsUpdate = true;
+}
+
+/* ===================================================================
+   Simulasi: status, pemutaran, alarm
+   =================================================================== */
+let prog = null, moves = [], mi = 0, dist = 0, evtT = 0, playing = false, stepMode = false, stepLine = -1;
+let speed = 15, alarm = null, showPath = true;
+const cur = { x: HOME.x, y: HOME.y, z: HOME.z, tool: 1, rpm: 0, spin: false, kind: 'idle', line: -1, f: 0 };
+let spinAngle = 0, frameRemoved = 0;
+
+function setPose(x, y, z) {
+  cur.x = x; cur.y = y; cur.z = z;
+  portal.position.y = y; carriage.position.x = x; ram.position.z = z;
+}
+function setTool(id) { if (cur.tool !== id || !toolSpin.children.length) { cur.tool = id; setToolVisual(id); renderToolList(); } }
+function raise(msg, line) {
+  if (alarm) return;
+  alarm = { msg, line }; playing = false; stepMode = false; updatePlayIcon();
+  $('alarm').hidden = false; $('alarmMsg').textContent = msg;
+}
+function clearAlarm() { alarm = null; $('alarm').hidden = true; }
+
+function collisionCheck() {
+  if (alarm) return;
+  const T = TOOLS[cur.tool], r = T.d / 2, z = cur.z, fl = T.type === 'face' ? 14 : 22;
+  const parts = [[r, z, z + fl], [17, z + 38, z + 56], [31, z + 66, z + 74]];
+  for (const j of JAWS) for (const p of parts) {
+    if (p[2] < j.z0 || p[1] > j.z1) continue;
+    if (cur.x + p[0] > j.x0 && cur.x - p[0] < j.x1 && cur.y + p[0] > j.y0 && cur.y - p[0] < j.y1) { raise('Tabrakan pahat dengan ragum', cur.line); return; }
+  }
+  if (z < -44) raise('Tabrakan pahat dengan meja mesin', cur.line);
+}
+
+function loadProgram(text, dialect) {
+  prog = parseProgram(text, dialect); moves = prog.moves;
+  buildPath(moves);
+  const s = prog.stats;
+  $('sMoves').textContent = s.count.toLocaleString('id-ID');
+  $('sTime').textContent = fmtTime(s.time);
+  $('sFeed').textContent = (s.feedD / 1000).toFixed(2) + ' m';
+  $('sRapid').textContent = (s.rapidD / 1000).toFixed(2) + ' m';
+  renderMsgs();
+  seek(0);
+}
+function renderMsgs() {
+  const box = $('msgs'); box.textContent = '';
+  const ok = document.createElement('div'); ok.className = 'ok';
+  ok.textContent = '✓ ' + prog.stats.count + ' gerakan · estimasi ' + fmtTime(prog.stats.time) + (prog.warns.length ? ' · ' + prog.warns.length + ' peringatan' : '');
+  box.appendChild(ok);
+  prog.warns.slice(0, 6).forEach(w => {
+    const d = document.createElement('div'), b = document.createElement('button'); b.type = 'button';
+    b.textContent = 'Baris ' + (w.line + 1) + ': ' + w.msg;
+    b.addEventListener('click', () => { goToLine(w.line); });
+    d.appendChild(b); box.appendChild(d);
+  });
+  if (prog.warns.length > 6) { const d = document.createElement('div'); d.textContent = '… dan ' + (prog.warns.length - 6) + ' peringatan lain'; box.appendChild(d); }
+}
+function goToLine(i) {
+  const ta = $('code'); ta.focus();
+  const lines = ta.value.split('\n'); let pos = 0; for (let k = 0; k < i && k < lines.length; k++) pos += lines[k].length + 1;
+  ta.setSelectionRange(pos, pos + (lines[i] || '').length);
+  ta.scrollTop = Math.max(0, 8 + i * 20 - ta.clientHeight / 2); syncGutter();
+}
+
+// Lompat ke gerakan ke-k dengan mengulang pemotongan dari awal
+function seek(k) {
+  clearAlarm(); playing = false; stepMode = false; updatePlayIcon();
+  resetStock();
+  k = clamp(k, 0, moves.length);
+  for (let i = 0; i < k; i++) { const m = moves[i]; if ((m.kind === 'feed' || m.kind === 'rapid')) cutSegment(m, 0, m.len, true); }
+  mi = k; dist = 0; evtT = 0;
+  refreshMesh(false);
+  const m = moves[Math.min(k, moves.length - 1)];
+  if (!m) { setPose(HOME.x, HOME.y, HOME.z); setTool(1); cur.spin = false; }
+  else {
+    const first = k === 0;
+    setPose(first ? HOME.x : m.x0, first ? HOME.y : m.y0, first ? HOME.z : m.z0);
+    setTool(first ? 1 : m.tool); cur.spin = first ? false : m.spin; cur.rpm = first ? 0 : m.rpm; cur.line = first ? -1 : m.line;
+  }
+  cur.kind = k >= moves.length ? 'done' : 'idle';
+  if (k === 0) { cur.line = -1; cur.f = 0; }
+  chLife.fill(0); chPos.fill(-9999);
+  pathDone.geometry.setDrawRange(0, 2 * segBefore[Math.min(k, moves.length)]);
+  updateHud(); updateProgress(true);
+}
+
+function advance(dt) {
+  let budget = dt * speed; const t0 = performance.now(); frameRemoved = 0;
+  while (budget > 1e-9 && mi < moves.length && !alarm) {
+    const m = moves[mi];
+    cur.line = m.line; cur.spin = m.spin; cur.rpm = m.rpm; cur.kind = m.kind;
+    if (m.kind === 'feed' || m.kind === 'rapid') {
+      if (cur.tool !== m.tool) setTool(m.tool);
+      cur.f = m.f;
+      const v = m.f / 60, need = (m.len - dist) / v; let d1;
+      if (need <= budget) { d1 = m.len; budget -= need; } else { d1 = dist + budget * v; budget = 0; }
+      frameRemoved += cutSegment(m, dist, d1, false);
+      dist = d1;
+      const u = dist / m.len;
+      setPose(m.x0 + (m.x1 - m.x0) * u, m.y0 + (m.y1 - m.y0) * u, m.z0 + (m.z1 - m.z0) * u);
+      if (alarm) break;
+      if (dist >= m.len - 1e-9) { mi++; dist = 0; }
+    } else if (m.kind === 'dwell' || m.kind === 'tool') {
+      if (m.kind === 'tool' && evtT === 0) setTool(m.tool);
+      if (evtT + budget >= m.dur) { budget -= m.dur - evtT; evtT = 0; mi++; }
+      else { evtT += budget; budget = 0; }
+    } else if (m.kind === 'stop') { mi++; playing = false; updatePlayIcon(); cur.kind = 'stop'; break; }
+    else if (m.kind === 'end') { mi++; playing = false; updatePlayIcon(); cur.kind = 'done'; cur.spin = false; break; }
+    if (stepMode && (mi >= moves.length || moves[mi].line !== stepLine)) { playing = false; stepMode = false; updatePlayIcon(); cur.kind = 'idle'; break; }
+    if (performance.now() - t0 > 14) break;
+  }
+  if (mi >= moves.length && cur.kind !== 'done') { cur.kind = 'done'; playing = false; updatePlayIcon(); }
+  pathDone.geometry.setDrawRange(0, 2 * segBefore[Math.min(mi, moves.length)]);
+  if (showChips && frameRemoved > 0.05) emitChips(cur.x, cur.y, cur.z, Math.min(14, Math.ceil(frameRemoved * 0.5)), TOOLS[cur.tool].d / 2);
+}
+
+/* ===================================================================
+   Antarmuka
+   =================================================================== */
+const fmt3 = v => (Math.abs(v) < 5e-4 ? 0 : v).toFixed(3);
+function fmtTime(s) { s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+let hudCache = {};
+function setText(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).textContent = v; } }
+function setStatus() {
+  let cls = '', txt = 'Siap';
+  if (alarm) { cls = 'alarm'; txt = 'ALARM'; }
+  else if (cur.kind === 'done') { cls = 'done'; txt = 'Program selesai'; }
+  else if (cur.kind === 'stop') { cls = 'tool'; txt = 'Berhenti (M0)'; }
+  else if (!playing) { txt = mi === 0 && dist === 0 ? 'Siap' : 'Dijeda'; }
+  else if (cur.kind === 'tool') { cls = 'tool'; txt = 'Ganti pahat → T' + (moves[mi] ? moves[mi].tool : cur.tool); }
+  else if (cur.kind === 'dwell') { cls = 'tool'; txt = 'Dwell'; }
+  else if (cur.kind === 'rapid') { cls = 'rapid'; txt = 'Rapid (G0)'; }
+  else if (cur.kind === 'feed') { cls = 'run'; txt = frameRemoved > 0 ? 'Memotong' : 'Feed (G1/G2/G3)'; }
+  const el = $('status'), k = 'chip glass ' + cls;
+  if (hudCache.stCls !== k) { hudCache.stCls = k; el.className = k; }
+  if (hudCache.stTxt !== txt) { hudCache.stTxt = txt; el.querySelector('span').textContent = txt; }
+}
+function updateHud() {
+  setText('dx', fmt3(cur.x)); setText('dy', fmt3(cur.y)); setText('dz', fmt3(cur.z));
+  setText('df', cur.kind === 'idle' || cur.kind === 'done' ? '0' : String(Math.round(cur.f)));
+  setText('ds', cur.spin ? String(Math.round(cur.rpm)) : '0');
+  setText('dt', 'T' + cur.tool);
+  setText('dn', cur.line >= 0 ? String(cur.line + 1) : '–');
+  setStatus();
+  $('sVol').textContent = (G.removed / 1000).toFixed(1) + ' cm³';
+  showLine(cur.line);
+  lampGrn.emissiveIntensity = playing && !alarm ? 1.8 : 0.08;
+  lampAmb.emissiveIntensity = !playing && !alarm && mi > 0 && cur.kind !== 'done' ? 1.8 : 0.08;
+  lampRed.emissiveIntensity = alarm ? 2.2 : 0.08;
+  document.querySelectorAll('.tool').forEach(t => t.classList.toggle('on', +t.dataset.t === cur.tool));
+}
+let progLock = false;
+function updateProgress(force) {
+  const T = prog.stats.time || 1;
+  let t = 0;
+  if (mi >= moves.length) t = prog.stats.time;
+  else { const m = moves[mi]; t = m.t0 + (m.kind === 'feed' || m.kind === 'rapid' ? (dist / m.len) * (m.dur || 0) : evtT); }
+  if (!progLock || force) $('prog').value = String(Math.round(t / T * 1000));
+  setText('timeLbl', fmtTime(t) + ' / ' + fmtTime(prog.stats.time));
+}
+function updatePlayIcon() {
+  $('icoPlay').style.display = playing ? 'none' : ''; $('icoPause').style.display = playing ? '' : 'none';
+  $('bPlay').setAttribute('aria-label', playing ? 'Jeda' : 'Putar');
+}
+
+// Editor
+const code = $('code'), gut = $('gut'), hl = $('hl');
+let hlLine = -2, parseTimer = 0;
+function syncGutter() { gut.style.transform = 'translateY(' + (-code.scrollTop) + 'px)'; if (hlLine >= 0) hl.style.top = (8 + hlLine * 20 - code.scrollTop) + 'px'; }
+function buildGutter() { const n = code.value.split('\n').length; let s = ''; for (let i = 1; i <= n; i++) s += i + '\n'; gut.textContent = s; }
+function showLine(i) {
+  if (i === hlLine) return; hlLine = i;
+  if (i < 0) { hl.style.display = 'none'; return; }
+  hl.style.display = 'block';
+  const top = 8 + i * 20, vis = code.clientHeight;
+  if (top < code.scrollTop + 20 || top > code.scrollTop + vis - 44) code.scrollTop = Math.max(0, top - vis / 2);
+  syncGutter();
+}
+code.addEventListener('scroll', syncGutter);
+code.addEventListener('input', () => { buildGutter(); clearTimeout(parseTimer); parseTimer = setTimeout(() => { hlLine = -2; loadProgram(code.value, $('dialect').value); }, 450); });
+function setProgramText(t) { code.value = t; buildGutter(); code.scrollTop = 0; hlLine = -2; loadProgram(t, $('dialect').value); syncGutter(); }
+
+// Pemilih
+SAMPLES.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.label; $('sample').appendChild(o); });
+$('sample').addEventListener('change', () => {
+  const s = SAMPLES.find(x => x.id === $('sample').value); $('dialect').value = s.dialect; renderCodes(); setProgramText(s.text());
+});
+$('dialect').addEventListener('change', () => { renderCodes(); hlLine = -2; loadProgram(code.value, $('dialect').value); });
+$('btnOpen').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader(); r.onload = () => { setProgramText(String(r.result)); }; r.readAsText(f); e.target.value = '';
+});
+function renderCodes() {
+  const base = 'G0 G1 G2 G3 G4 G17 G20 G21 G28 G40 G43 G49 G54–G59 G80 G81 G82 G83 G90 G91 G94 G95 G98 G99 M0 M2 M3 M4 M5 M6 M8 M9 M30 S F T'.split(' ');
+  const sie = ['MCALL', 'CYCLE81', 'CYCLE82', 'CYCLE83', 'N…'];
+  const list = $('dialect').value === 'siemens' ? base.filter(c => !/^G8[123]|G98|G99/.test(c)).concat(sie) : base;
+  const box = $('codes'); box.textContent = '';
+  list.forEach(c => { const e = document.createElement('code'); e.textContent = c; box.appendChild(e); });
+}
+
+// Daftar pahat
+function toolIcon(type) {
+  const s = '<svg viewBox="0 0 44 44" fill="none" aria-hidden="true"><rect x=".5" y=".5" width="43" height="43" rx="10" fill="#0c1218" stroke="#1e2a35"/>';
+  const sh = '<rect x="17" y="5" width="10" height="14" fill="#9aa5b1"/>';
+  if (type === 'face') return s + '<rect x="19" y="5" width="6" height="12" fill="#9aa5b1"/><rect x="7" y="17" width="30" height="11" rx="2" fill="#59616b"/><rect x="9" y="27" width="4" height="3" fill="#d9b24a"/><rect x="20" y="27" width="4" height="3" fill="#d9b24a"/><rect x="31" y="27" width="4" height="3" fill="#d9b24a"/></svg>';
+  if (type === 'ball') return s + sh + '<rect x="17" y="19" width="10" height="12" fill="#4b5262"/><circle cx="22" cy="31" r="5" fill="#4b5262"/></svg>';
+  if (type === 'drill') return s + sh + '<rect x="17" y="19" width="10" height="11" fill="#d0a43a"/><path d="M17 30h10l-5 5z" fill="#d0a43a"/><path d="M17 22l10 3M17 27l10 3" stroke="#6d5410" stroke-width="1.4"/></svg>';
+  return s + sh + '<rect x="17" y="19" width="10" height="16" fill="#c5cbd3"/><path d="M17 22l10 3M17 27l10 3M17 32l10 3" stroke="#59616b" stroke-width="1.4"/></svg>';
+}
+function renderToolList() {
+  const box = $('toolList'); if (box.dataset.built) return; box.dataset.built = '1';
+  Object.keys(TOOLS).forEach(k => {
+    const T = TOOLS[k], d = document.createElement('div'); d.className = 'tool'; d.dataset.t = k;
+    d.innerHTML = toolIcon(T.type) + '<div><span class="tn">T' + k + '</span><b>' + T.name + '</b><span>' + T.desc + '</span></div>';
+    box.appendChild(d);
+  });
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.setAttribute('aria-selected', String(x === t)));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + t.dataset.tab));
+}));
+
+// Transport
+function togglePlay() {
+  if (alarm) return;
+  if (mi >= moves.length) seek(0);
+  playing = !playing; stepMode = false; updatePlayIcon();
+}
+function stepOnce() {
+  if (alarm) return; if (mi >= moves.length) seek(0);
+  stepLine = moves[mi].line; stepMode = true; playing = true; updatePlayIcon();
+}
+$('bPlay').addEventListener('click', togglePlay);
+$('bStep').addEventListener('click', stepOnce);
+$('bReset').addEventListener('click', () => seek(0));
+$('alarmReset').addEventListener('click', () => seek(0));
+function setSpeed() { speed = Math.round(Math.pow(10, +$('spd').value / 100 * 2.7)); $('spdLbl').textContent = '×' + speed; }
+$('spd').addEventListener('input', setSpeed); setSpeed();
+let seekTimer = 0;
+$('prog').addEventListener('input', () => {
+  progLock = true;
+  const t = +$('prog').value / 1000 * prog.stats.time;
+  let lo = 0, hi = moves.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (moves[mid].t0 + (moves[mid].dur || 0) <= t) lo = mid + 1; else hi = mid; }
+  clearTimeout(seekTimer); seekTimer = setTimeout(() => { const was = playing; seek(lo); playing = was && lo < moves.length; updatePlayIcon(); }, 60);
+});
+$('prog').addEventListener('change', () => { progLock = false; });
+window.addEventListener('keydown', e => {
+  if (e.target === code || e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 's' || e.key === 'S') stepOnce();
+  else if (e.key === 'r' || e.key === 'R') seek(0);
+});
+
+// Tampilan
+const VIEWS = {
+  iso: { p: [175, -250, 175], t: [0, 0, 5] }, top: { p: [0, -1, 520], t: [0, 0, 0] },
+  front: { p: [0, -520, 40], t: [0, 0, 0] }, side: { p: [520, 0, 40], t: [0, 0, 0] },
+  machine: { p: [520, -760, 420], t: [0, 0, 50] }
+};
+let camAnim = null, autoHid = false, topMode = false;
+const marker = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 56), new THREE.MeshBasicMaterial({ color: 0x3dd6c4, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.95 }));
+marker.renderOrder = 8; marker.visible = false; scene.add(marker);
+function goView(name) {
+  topMode = name === 'top';
+  const mb = $('tMach');
+  if (name === 'top' && mb.getAttribute('aria-pressed') === 'true') { mb.click(); autoHid = true; }
+  else if (name !== 'top' && autoHid) { if (mb.getAttribute('aria-pressed') !== 'true') mb.click(); autoHid = false; }
+  const v = VIEWS[name]; camAnim = { t0: performance.now(), d: 650, p0: camera.position.clone(), t0v: controls.target.clone(), p1: new THREE.Vector3(...v.p), t1: new THREE.Vector3(...v.t) };
+  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+}
+document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => goView(b.dataset.view)));
+controls.addEventListener('start', () => { camAnim = null; topMode = false; document.querySelectorAll('#viewSeg button').forEach(b => b.classList.remove('on')); });
+document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+  colorMode = b.dataset.mode; document.querySelectorAll('#modeSeg button').forEach(x => x.classList.toggle('on', x === b)); recolorAll();
+}));
+function toggle(btn, fn) { btn.addEventListener('click', () => { const on = btn.getAttribute('aria-pressed') !== 'true'; btn.setAttribute('aria-pressed', String(on)); fn(on); }); }
+toggle($('tPath'), on => { showPath = on; pathPreview.visible = pathDone.visible = on; });
+toggle($('tMach'), on => { machineMoving.forEach(m => m.visible = on); machineStatic.visible = on; });
+toggle($('tChips'), on => { showChips = on; if (!on) { chLife.fill(0); chPos.fill(-9999); chGeo.attributes.position.needsUpdate = true; } });
+$('res').addEventListener('change', () => { buildStock(+$('res').value); seek(mi); });
+
+// Ukuran
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight; if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view); window.addEventListener('resize', resize);
+
+/* ===================================================================
+   Loop render
+   =================================================================== */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  frameRemoved = 0;
+  if (playing && !alarm) advance(dt);
+  if (cur.spin && playing) { spinAngle += Math.min(0.55, cur.rpm / 60 * Math.PI * 2 * dt); toolSpin.rotation.z = spinAngle; }
+  collisionCheck();
+  toolHolder.visible = !topMode; marker.visible = topMode;
+  if (topMode) { const r = TOOLS[cur.tool].d / 2; marker.scale.set(r, r, 1); marker.position.set(cur.x, cur.y, 0.4); }
+  refreshMesh(false);
+  stepChips(dt);
+  if (camAnim) {
+    const u = clamp((now - camAnim.t0) / camAnim.d, 0, 1), e = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+    camera.position.lerpVectors(camAnim.p0, camAnim.p1, e); controls.target.lerpVectors(camAnim.t0v, camAnim.t1, e);
+    if (u >= 1) camAnim = null;
+  }
+  controls.update();
+  updateHud(); updateProgress(false);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// Mulai
+renderToolList(); renderCodes();
+setToolVisual(1);
+buildStock(+$('res').value);
+resize();
+setProgramText(SAMPLES[0].text());
+requestAnimationFrame(frame);
+// akses uji dari luar (tidak dipakai UI)
+window.__sim = { seek, get moves() { return moves; }, get mi() { return mi; }, play: () => { playing = true; updatePlayIcon(); }, setSpeed: v => { speed = v; }, goView, parseProgram };
+})();
+</script>
+</body>
+</html>
