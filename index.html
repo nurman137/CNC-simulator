@@ -212,7 +212,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
           <h3>Kode yang didukung</h3>
           <div class="codes" id="codes"></div>
           <div id="mvBox" hidden><h3>Variabel makro (nilai akhir)</h3><div class="codes" id="mvList"></div></div>
-          <p class="note" id="noSup">Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari, bidang G18/G19.</p>
+          <p class="note" id="noSup">Kompensasi radius memakai radius pahat (atau G10 L12/L13 untuk D). Belum didukung: R-parameter Siemens, sumbu rotari, bidang G18/G19.</p>
           <h3>Pintasan</h3>
           <p class="note"><code>Spasi</code> putar/jeda · <code>S</code> satu baris · <code>R</code> reset</p>
         </div>
@@ -300,18 +300,25 @@ function parseProgram(src, dialect) {
   let ln = 0;
   const warn = msg => { if (warns.length < 200) warns.push({ line: ln, msg }); };
   const st = { x: HOME.x, y: HOME.y, z: HOME.z, abs: true, motion: 0, feed: 0, perRev: false, rpm: 0, spin: false,
-    tool: 1, pend: null, r98: true, cycle: null, mcall: null, inch: false, ended: false };
+    tool: 1, pend: null, r98: true, cycle: null, mcall: null, inch: false, ended: false, comp: 0 };
+  const cmp = { active: false, buf: [], cp: { x: 0, y: 0, z: 0 }, r: 0, side: 1 };
+  const snap = () => ({ tool: st.tool, rpm: st.rpm, spin: st.spin });
 
   const lin = (kind, x, y, z, f) => {
     const len = Math.hypot(x - st.x, y - st.y, z - st.z);
     if (len < 1e-9) return;
     moves.push({ kind, line: ln, x0: st.x, y0: st.y, z0: st.z, x1: x, y1: y, z1: z,
-      f: kind === 'rapid' ? RAPID : f, len, tool: st.tool, rpm: st.rpm, spin: st.spin });
+      f: kind === 'rapid' ? RAPID : f, len, tool: st.tool, rpm: st.rpm, spin: st.spin, comp: st.comp });
     st.x = x; st.y = y; st.z = z;
   };
-  const evt = (kind, dur, extra) => {
+  const evtRaw = (kind, dur, extra) => {
     moves.push(Object.assign({ kind, line: ln, x0: st.x, y0: st.y, z0: st.z, x1: st.x, y1: st.y, z1: st.z,
-      len: 0, dur, tool: st.tool, rpm: st.rpm, spin: st.spin }, extra || {}));
+      len: 0, dur, tool: st.tool, rpm: st.rpm, spin: st.spin, comp: st.comp }, extra || {}));
+  };
+  // saat kompensasi radius aktif, kejadian ikut diantrikan agar urutannya tetap benar
+  const evt = (kind, dur, extra) => {
+    if (cmp.active) cmp.buf.push({ type: 'evt', kind, dur, extra, line: ln, snap: snap() });
+    else evtRaw(kind, dur, extra);
   };
   const feedNow = () => {
     const f = st.perRev ? st.feed * st.rpm : st.feed;
@@ -370,32 +377,211 @@ function parseProgram(src, dialect) {
     drill(o, feedNow());
   };
 
-  const arcMove = (cw, t, ax, scale) => {
-    const sx = st.x, sy = st.y, sz = st.z;
+  const TWO_PI = Math.PI * 2;
+  const stepAng = R => clamp(R > 0.05 ? 2 * Math.acos(Math.max(0, 1 - Math.min(0.9, 0.01 / R))) : 0.3, 0.02, 0.15);
+  // Geometri busur G2/G3 dari I/J atau R. Mengembalikan null (dengan peringatan) bila tidak valid.
+  const arcGeom = (cw, sx, sy, t, ax, scale) => {
     let cx, cy;
     if ('I' in ax || 'J' in ax) { cx = sx + (ax.I || 0) * scale; cy = sy + (ax.J || 0) * scale; }
     else if ('R' in ax) {
       const R = ax.R * scale, dx = t.x - sx, dy = t.y - sy, d = Math.hypot(dx, dy);
-      if (d < 1e-9) { warn('Busur dengan R butuh titik akhir berbeda dari titik awal'); return; }
+      if (d < 1e-9) { warn('Busur dengan R butuh titik akhir berbeda dari titik awal'); return null; }
       let Rr = R;
       if (Math.abs(Rr) < d / 2 - 1e-6) { warn('Radius busur terlalu kecil, disesuaikan'); Rr = Math.sign(Rr || 1) * d / 2; }
       const h = Math.sqrt(Math.max(0, Rr * Rr - d * d / 4));
       const sgn = (cw ? -1 : 1) * (Rr > 0 ? 1 : -1);
       cx = (sx + t.x) / 2 + (-dy / d) * h * sgn; cy = (sy + t.y) / 2 + (dx / d) * h * sgn;
-    } else { warn('G2/G3 tanpa I/J/R, dijalankan sebagai garis lurus'); lin('feed', t.x, t.y, t.z, feedNow()); return; }
+    } else { warn('G2/G3 tanpa I/J/R, dijalankan sebagai garis lurus'); return null; }
     const r0 = Math.hypot(sx - cx, sy - cy), r1 = Math.hypot(t.x - cx, t.y - cy);
-    if (r0 < 1e-6) { warn('Radius busur nol'); lin('feed', t.x, t.y, t.z, feedNow()); return; }
+    if (r0 < 1e-6) { warn('Radius busur nol'); return null; }
     const a0 = Math.atan2(sy - cy, sx - cx), a1 = Math.atan2(t.y - cy, t.x - cx);
     let da = a1 - a0;
-    if (cw) { if (da >= -1e-9) da -= 2 * Math.PI; } else { if (da <= 1e-9) da += 2 * Math.PI; }
-    const stepA = clamp(r0 > 0.05 ? 2 * Math.acos(Math.max(0, 1 - Math.min(0.9, 0.01 / r0))) : 0.3, 0.02, 0.15);
-    const n = Math.max(2, Math.ceil(Math.abs(da) / stepA));
-    const f = feedNow();
+    if (cw) { if (da >= -1e-9) da -= TWO_PI; } else { if (da <= 1e-9) da += TWO_PI; }
+    return { cx, cy, r0, r1, a0, da };
+  };
+  const arcMove = (cw, t, ax, scale) => {
+    const sz = st.z, g = arcGeom(cw, st.x, st.y, t, ax, scale);
+    if (!g) { lin('feed', t.x, t.y, t.z, feedNow()); return; }
+    const n = Math.max(2, Math.ceil(Math.abs(g.da) / stepAng(g.r0))), f = feedNow();
     for (let k = 1; k <= n; k++) {
-      const u = k / n, a = a0 + da * u, r = r0 + (r1 - r0) * u;
+      const u = k / n, a = g.a0 + g.da * u, r = g.r0 + (g.r1 - g.r0) * u;
       if (k === n) lin('feed', t.x, t.y, t.z, f);
-      else lin('feed', cx + r * Math.cos(a), cy + r * Math.sin(a), sz + (t.z - sz) * u, f);
+      else lin('feed', g.cx + r * Math.cos(a), g.cy + r * Math.sin(a), sz + (t.z - sz) * u, f);
     }
+  };
+
+  // ---------- Kompensasi radius pahat G41/G42 ----------
+  // Gerakan terprogram ditampung, lalu di-offset saat G40 / akhir program: garis dan busur digeser sejauh
+  // radius pahat, sudut dalam dipotong di titik potong, sudut luar disambung busur mengelilingi titik sudut.
+  const contour = [], dGeom = {}, dWear = {};
+  const sweepOf = (c, cw, ps, pe, full) => {
+    const as = Math.atan2(ps.y - c.y, ps.x - c.x), ae = Math.atan2(pe.y - c.y, pe.x - c.x);
+    let d = ae - as;
+    if (cw) { if (d > 1e-9) d -= TWO_PI; else if (Math.abs(d) <= 1e-9 && full) d = -TWO_PI; }
+    else { if (d < -1e-9) d += TWO_PI; else if (Math.abs(d) <= 1e-9 && full) d = TWO_PI; }
+    return d;
+  };
+  const compStart = (code, dn) => {
+    if (st.comp === code) return;
+    if (st.comp) { compFlush(); st.comp = 0; }
+    const T = TOOLS[st.tool] || TOOLS[1];
+    const r = (dn !== undefined && dGeom[dn] !== undefined ? dGeom[dn] : T.d / 2) + (dn !== undefined && dWear[dn] ? dWear[dn] : 0);
+    if (!(r > 1e-6)) { warn('Radius offset nol atau negatif, G' + code + ' diabaikan'); return; }
+    cmp.active = true; cmp.buf = []; cmp.cp = { x: st.x, y: st.y, z: st.z }; cmp.r = r; cmp.side = code === 41 ? 1 : -1;
+    st.comp = code;
+  };
+  const compAdd = (kind, t, ax, scale, cancel) => {
+    const A = cmp.cp, f = kind === 'rapid' ? RAPID : feedNow();
+    const it = { kind, f, x0: A.x, y0: A.y, z0: A.z, x1: t.x, y1: t.y, z1: t.z, line: ln, snap: snap() };
+    if (kind === 'feed' && st.motion >= 2) {
+      const cw = st.motion === 2, g = arcGeom(cw, A.x, A.y, t, ax, scale);
+      if (g) Object.assign(it, { type: 'arc', cx: g.cx, cy: g.cy, cw, R: g.r0, a0: g.a0, da: g.da });
+    }
+    const flat = Math.hypot(t.x - A.x, t.y - A.y) < 1e-7;
+    if (!it.type) it.type = flat ? 'z' : 'line';
+    if (it.type === 'z' && Math.abs(t.z - A.z) < 1e-9) return;
+    if (cancel && !flat) { if (it.type === 'arc') warn('Busur pada blok G40 diperlakukan sebagai garis lurus'); it.type = 'plain'; }
+    cmp.buf.push(it); cmp.cp = { x: t.x, y: t.y, z: t.z };
+  };
+  const compFlush = () => {
+    const items = cmp.buf, side = cmp.side, r = cmp.r;
+    cmp.buf = []; cmp.active = false;
+    const sv = { tool: st.tool, rpm: st.rpm, spin: st.spin, ln };
+    const A0 = { x: st.x, y: st.y };
+    let warned = false;
+    const warnAt = (m, l) => { if (warned) return; warned = true; const s0 = ln; ln = l; warn(m); ln = s0; };
+    const xy = items.filter(i => i.type === 'line' || i.type === 'arc');
+
+    const offsetSeg = sg => {
+      if (sg.type === 'arc') {
+        const R2 = sg.R + side * r * (sg.cw ? 1 : -1);
+        if (R2 < 1e-6) {
+          warnAt('Kompensasi radius: radius busur lebih kecil dari radius pahat, busur dijalankan sebagai garis (baris ' + (sg.line + 1) + ')', sg.line);
+          sg.type = 'line'; return offsetSeg(sg);
+        }
+        const a1 = sg.a0 + sg.da;
+        sg.R2 = R2;
+        sg.os = { x: sg.cx + R2 * Math.cos(sg.a0), y: sg.cy + R2 * Math.sin(sg.a0) };
+        sg.oe = { x: sg.cx + R2 * Math.cos(a1), y: sg.cy + R2 * Math.sin(a1) };
+        const tg = a => sg.cw ? { x: Math.sin(a), y: -Math.cos(a) } : { x: -Math.sin(a), y: Math.cos(a) };
+        sg.ts = tg(sg.a0); sg.te = tg(a1);
+      } else {
+        const dx = sg.x1 - sg.x0, dy = sg.y1 - sg.y0, len = Math.hypot(dx, dy), tx = dx / len, ty = dy / len;
+        sg.len = len; sg.ts = sg.te = { x: tx, y: ty };
+        sg.os = { x: sg.x0 - ty * side * r, y: sg.y0 + tx * side * r };
+        sg.oe = { x: sg.x1 - ty * side * r, y: sg.y1 + tx * side * r };
+      }
+      sg.os0 = sg.os; sg.oe0 = sg.oe;
+    };
+    const curveOf = sg => {
+      if (sg.type === 'line') return { k: 'l', p: sg.os, t: sg.ts, len: Math.hypot(sg.oe.x - sg.os.x, sg.oe.y - sg.os.y) };
+      const c = { x: sg.cx, y: sg.cy };
+      const full = Math.abs(sg.da) >= TWO_PI - 1e-6 && Math.hypot(sg.os.x - sg.oe.x, sg.os.y - sg.oe.y) < 1e-6;
+      return { k: 'a', c, R: sg.R2, cw: sg.cw, a0: Math.atan2(sg.os.y - c.y, sg.os.x - c.x), sw: sweepOf(c, sg.cw, sg.os, sg.oe, full) };
+    };
+    const onCurve = (cv, P, tol) => {
+      if (cv.k === 'l') { const u = (P.x - cv.p.x) * cv.t.x + (P.y - cv.p.y) * cv.t.y; return u >= -tol && u <= cv.len + tol; }
+      if (Math.abs(cv.sw) >= TWO_PI - 1e-9) return true;
+      let d = Math.atan2(P.y - cv.c.y, P.x - cv.c.x) - cv.a0;
+      if (cv.cw) d = -d;
+      d = ((d % TWO_PI) + TWO_PI) % TWO_PI;
+      if (d > TWO_PI - 1e-7) d = 0;
+      return d <= Math.abs(cv.sw) + tol / Math.max(cv.R, 1e-6) + 1e-9;
+    };
+    const lineLine = (a, b) => {
+      const den = a.t.x * b.t.y - a.t.y * b.t.x; if (Math.abs(den) < 1e-9) return [];
+      const u = ((b.p.x - a.p.x) * b.t.y - (b.p.y - a.p.y) * b.t.x) / den;
+      return [{ x: a.p.x + a.t.x * u, y: a.p.y + a.t.y * u }];
+    };
+    const lineArc = (l, a) => {
+      const wx = l.p.x - a.c.x, wy = l.p.y - a.c.y, b = wx * l.t.x + wy * l.t.y, cc = wx * wx + wy * wy - a.R * a.R;
+      let disc = b * b - cc; if (disc < -1e-9) return [];
+      disc = Math.sqrt(Math.max(0, disc));
+      return [-b - disc, -b + disc].map(u => ({ x: l.p.x + l.t.x * u, y: l.p.y + l.t.y * u }));
+    };
+    const arcArc = (a, b) => {
+      const dx = b.c.x - a.c.x, dy = b.c.y - a.c.y, d = Math.hypot(dx, dy); if (d < 1e-9) return [];
+      const q = (a.R * a.R - b.R * b.R + d * d) / (2 * d), h2 = a.R * a.R - q * q; if (h2 < -1e-9) return [];
+      const h = Math.sqrt(Math.max(0, h2)), mx = a.c.x + q * dx / d, my = a.c.y + q * dy / d;
+      return [{ x: mx - h * dy / d, y: my + h * dx / d }, { x: mx + h * dy / d, y: my - h * dx / d }];
+    };
+    const intersectOffsets = (A, B, V) => {
+      const ca = curveOf(A), cb = curveOf(B); let cand;
+      if (ca.k === 'l' && cb.k === 'l') cand = lineLine(ca, cb);
+      else if (ca.k === 'l') cand = lineArc(ca, cb);
+      else if (cb.k === 'l') cand = lineArc(cb, ca);
+      else cand = arcArc(ca, cb);
+      let best = null, bd = Infinity;
+      for (const P of cand) {
+        if (!onCurve(ca, P, 1e-4) || !onCurve(cb, P, 1e-4)) continue;
+        const d = Math.hypot(P.x - V.x, P.y - V.y); if (d < bd) { bd = d; best = P; }
+      }
+      return best;
+    };
+    const join = (A, B, startup) => {
+      if (startup && A.type === 'line') { A.oe = B.os; return; }   // gerakan awal berakhir di titik offset blok berikutnya
+      const V = { x: A.x1, y: A.y1 };
+      const cr = A.te.x * B.ts.y - A.te.y * B.ts.x, dt = A.te.x * B.ts.x + A.te.y * B.ts.y;
+      if (Math.abs(cr) < 1e-6 && dt > 0) { const m = { x: (A.oe.x + B.os.x) / 2, y: (A.oe.y + B.os.y) / 2 }; A.oe = m; B.os = m; return; }
+      if (Math.abs(cr) >= 1e-6 && cr * side > 0) {                 // sudut dalam: potong di titik potong
+        const J = intersectOffsets(A, B, V);
+        if (J) { A.oe = J; B.os = J; }
+        else warnAt('Kompensasi radius: segmen terlalu pendek untuk radius pahat, kemungkinan gouge (baris ' + (B.line + 1) + ')', B.line);
+        return;
+      }
+      A.corner = { cx: V.x, cy: V.y, from: A.oe, to: B.os, cw: Math.abs(cr) < 1e-6 ? side > 0 : cr < 0 };   // sudut luar
+    };
+    const zAt = (sg, x, y) => {
+      if (Math.abs(sg.z1 - sg.z0) < 1e-12) return sg.z0;
+      let u;
+      if (sg.type === 'line') u = ((x - sg.os0.x) * sg.ts.x + (y - sg.os0.y) * sg.ts.y) / sg.len;
+      else {
+        if (Math.hypot(x - sg.oe0.x, y - sg.oe0.y) < 1e-6) return sg.z1;
+        let d = Math.atan2(y - sg.cy, x - sg.cx) - sg.a0; if (sg.cw) d = -d;
+        d = ((d % TWO_PI) + TWO_PI) % TWO_PI; u = d / Math.abs(sg.da);
+      }
+      return sg.z0 + (sg.z1 - sg.z0) * clamp(u, 0, 1);
+    };
+
+    xy.forEach(offsetSeg);
+    if (xy.length && xy[0].type === 'line') xy[0].os = { x: A0.x, y: A0.y };
+    for (let k = 0; k + 1 < xy.length; k++) join(xy[k], xy[k + 1], k === 0);
+
+    // keluarkan gerakan sesuai urutan asli
+    const gap = p => Math.hypot(st.x - p.x, st.y - p.y) > 1e-5;
+    const arcPts = (kind, f, c, R, from, to, cw, full, zf) => {
+      const a0 = Math.atan2(from.y - c.y, from.x - c.x), d = sweepOf(c, cw, from, to, full);
+      const n = Math.max(2, Math.ceil(Math.abs(d) / stepAng(R)));
+      for (let k = 1; k <= n; k++) {
+        if (k === n) lin(kind, to.x, to.y, zf(to.x, to.y), f);
+        else { const a = a0 + d * k / n; const x = c.x + R * Math.cos(a), y = c.y + R * Math.sin(a); lin(kind, x, y, zf(x, y), f); }
+      }
+    };
+    for (const it of items) {
+      st.tool = it.snap.tool; st.rpm = it.snap.rpm; st.spin = it.snap.spin; ln = it.line;
+      if (it.type === 'evt') { evtRaw(it.kind, it.dur, it.extra); continue; }
+      if (it.type === 'z') { lin(it.kind, st.x, st.y, it.z1, it.f); continue; }
+      if (it.type === 'plain') { lin(it.kind, it.x1, it.y1, it.z1, it.f); continue; }
+      if (gap(it.os)) lin(it.kind, it.os.x, it.os.y, zAt(it, it.os.x, it.os.y), it.f);
+      if (it.type === 'line') lin(it.kind, it.oe.x, it.oe.y, zAt(it, it.oe.x, it.oe.y), it.f);
+      else {
+        const full = Math.abs(it.da) >= TWO_PI - 1e-6 && Math.hypot(it.os.x - it.oe.x, it.os.y - it.oe.y) < 1e-6;
+        arcPts(it.kind, it.f, { x: it.cx, y: it.cy }, it.R2, it.os, it.oe, it.cw, full, (x, y) => zAt(it, x, y));
+      }
+      if (it.corner) arcPts(it.kind, it.f, { x: it.corner.cx, y: it.corner.cy }, r, it.corner.from, it.corner.to, it.corner.cw, false, () => it.z1);
+    }
+    // kontur terprogram untuk ditampilkan
+    for (const it of items) {
+      if (it.type === 'line' || it.type === 'plain') contour.push(it.x0, it.y0, it.z0, it.x1, it.y1, it.z1);
+      else if (it.type === 'arc') {
+        const n = Math.max(2, Math.ceil(Math.abs(it.da) / 0.12)); let px = it.x0, py = it.y0, pz = it.z0;
+        for (let k = 1; k <= n; k++) {
+          const a = it.a0 + it.da * k / n, x = k === n ? it.x1 : it.cx + it.R * Math.cos(a), y = k === n ? it.y1 : it.cy + it.R * Math.sin(a), z = it.z0 + (it.z1 - it.z0) * k / n;
+          contour.push(px, py, pz, x, y, z); px = x; py = y; pz = z;
+        }
+      }
+    }
+    st.tool = sv.tool; st.rpm = sv.rpm; st.spin = sv.spin; ln = sv.ln;
   };
 
   // ---------- Custom Macro B (FANUC): variabel, ekspresi, IF/GOTO, WHILE/DO/END, G65, M98/M99 ----------
@@ -632,15 +818,15 @@ function parseProgram(src, dialect) {
     for (const [c, v] of words) {
       if (c === 'G') g.push(Math.round(v * 10) / 10);
       else if (c === 'M') m.push(Math.round(v));
-      else if ('XYZIJKRQPL'.indexOf(c) >= 0) ax[c] = v;
+      else if ('XYZIJKRQPLD'.indexOf(c) >= 0) ax[c] = v;
       else if (c === 'F') st.feed = v * (st.inch ? 25.4 : 1);
       else if (c === 'S') st.rpm = v;
       else if (c === 'T') st.pend = Math.round(v);
-      else if ('NODH'.indexOf(c) >= 0) { /* nomor blok, offset: diabaikan */ }
+      else if ('NOH'.indexOf(c) >= 0) { /* nomor blok, offset H: diabaikan */ }
       else warn('Alamat ' + c + ' diabaikan');
     }
     const has = k => k in ax;
-    let scale = st.inch ? 25.4 : 1, gMotion = false, home = false, dwell = false, cyc = false;
+    let scale = st.inch ? 25.4 : 1, gMotion = false, home = false, dwell = false, cyc = false, newComp = 0, cancelReq0 = false, g10 = false;
 
     for (const gv of g) {
       switch (gv) {
@@ -651,10 +837,14 @@ function parseProgram(src, dialect) {
         case 20: st.inch = true; scale = 25.4; break;
         case 21: st.inch = false; scale = 1; break;
         case 28: home = true; break;
-        case 40: case 43: case 49: case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 54.1: case 61: case 64: break;
-        case 41: case 42: warn('Kompensasi radius G' + gv + ' belum didukung, diabaikan'); break;
+        case 40: cancelReq0 = true; break;
+        case 43: case 49: case 53: case 54: case 55: case 56: case 57: case 58: case 59: case 54.1: case 61: case 64: case 450: case 451: break;
+        case 41: case 42: newComp = gv; break;
+        case 10: g10 = true; break;
         case 80: st.cycle = null; break;
-        case 81: case 82: case 83: st.cycle = { g: gv, init: st.z }; cyc = true; break;
+        case 81: case 82: case 83:
+          if (st.comp) { warn('Siklus bor tidak bisa dipakai bersama kompensasi radius, kompensasi dibatalkan'); compFlush(); st.comp = 0; }
+          st.cycle = { g: gv, init: st.z }; cyc = true; break;
         case 90: st.abs = true; break;
         case 91: st.abs = false; break;
         case 94: st.perRev = false; break;
@@ -672,6 +862,7 @@ function parseProgram(src, dialect) {
         case 6: {
           let t = st.pend != null ? st.pend : st.tool;
           if (!TOOLS[t]) { warn('Pahat T' + t + ' tidak ada di tabel, dipakai T1'); t = 1; }
+          if (st.comp) { warn('Ganti pahat saat kompensasi radius aktif: kompensasi dibatalkan (tambahkan G40)'); compFlush(); st.comp = 0; }
           st.spin = false;
           evt('tool', TOOLCHANGE_S, { tool: t });
           st.tool = t; st.pend = null;
@@ -691,10 +882,20 @@ function parseProgram(src, dialect) {
       if (has('Q')) st.cycle.Q = ax.Q * scale;
       if (has('P')) st.cycle.P = ax.P;
     }
-    const pick = k => has(k) ? (st.abs ? ax[k] * scale : st[k.toLowerCase()] + ax[k] * scale) : st[k.toLowerCase()];
+    if (g10) {
+      if (has('L') && has('P') && has('R')) {
+        const L = Math.round(ax.L), Pn = Math.round(ax.P), Rv = ax.R * scale;
+        if (L === 12) dGeom[Pn] = Rv; else if (L === 13) dWear[Pn] = Rv; else warn('G10 L' + L + ' belum didukung (hanya L12 dan L13)');
+      } else warn('G10 butuh alamat L, P dan R');
+    }
+    if (newComp) compStart(newComp, has('D') ? Math.round(ax.D) : undefined);
+    const cancelReq = cancelReq0 && !!st.comp;
+    const base = () => st.comp ? cmp.cp : st;
+    const pick = k => { const q = k.toLowerCase(); return has(k) ? (st.abs ? ax[k] * scale : base()[q] + ax[k] * scale) : base()[q]; };
     const hasXY = has('X') || has('Y'), hasXYZ = hasXY || has('Z');
 
     if (home) {
+      if (st.comp) { warn('G28 saat kompensasi radius aktif: kompensasi dibatalkan'); compFlush(); st.comp = 0; }
       const all = !hasXYZ;
       if (all || has('Z')) lin('rapid', st.x, st.y, HOME.z);
       if (all || hasXY) lin('rapid', has('X') || all ? HOME.x : st.x, has('Y') || all ? HOME.y : st.y, st.z);
@@ -710,18 +911,24 @@ function parseProgram(src, dialect) {
       runSiemens(st.mcall.name, st.mcall.args);
     } else if (hasXYZ) {
       const t = { x: pick('X'), y: pick('Y'), z: pick('Z') };
-      if (st.motion === 0) lin('rapid', t.x, t.y, t.z);
+      if (st.comp) { compAdd(st.motion === 0 ? 'rapid' : 'feed', t, ax, scale, cancelReq); if (cancelReq) { compFlush(); st.comp = 0; } }
+      else if (st.motion === 0) lin('rapid', t.x, t.y, t.z);
       else if (st.motion === 1) lin('feed', t.x, t.y, t.z, feedNow());
       else arcMove(st.motion === 2, t, ax, scale);
     }
+    if (cancelReq && st.comp) { compFlush(); st.comp = 0; }       // G40 tanpa gerakan
     if (stop) evt('stop', 0);
-    if (endProg) { evt('end', 0); st.ended = true; }
+    if (endProg) {
+      if (st.comp) { warn('Program berakhir saat kompensasi radius masih aktif (G40 hilang)'); compFlush(); st.comp = 0; }
+      evt('end', 0); st.ended = true;
+    }
     if (callM) {
       if (!has('P')) warn('M98 butuh alamat P (nomor subprogram)');
       else { const pn = Math.round(ax.P); callProg(pn % 10000, pn > 9999 ? Math.floor(pn / 10000) : (has('L') ? Math.max(1, Math.round(ax.L)) : 1), null); }
     }
     if (retM) doReturn();
   }
+  if (st.comp) { warn('Program berakhir saat kompensasi radius masih aktif (G40 hilang)'); compFlush(); st.comp = 0; }
   if (!moves.length || moves[moves.length - 1].kind !== 'end') { ln = Math.max(0, lines.length - 1); evt('end', 0); }
 
   // Waktu nominal dan statistik
@@ -732,7 +939,7 @@ function parseProgram(src, dialect) {
     else if (mv.kind === 'feed') { mv.dur = mv.len / mv.f * 60; feedD += mv.len; }
     T += mv.dur || 0;
   }
-  return { moves, warns, stats: { count: moves.length, time: T, feedD, rapidD }, vars: [...common.entries()].sort((a, b) => a[0] - b[0]) };
+  return { moves, warns, stats: { count: moves.length, time: T, feedD, rapidD }, vars: [...common.entries()].sort((a, b) => a[0] - b[0]), contour };
 }
 
 /* ===================================================================
@@ -811,6 +1018,19 @@ function genDemo(dialect, withWave) {
   if (sie) { let n = 10; return L.map(l => l.startsWith(';') ? l : 'N' + (n += 10) + ' ' + l).join('\n'); }
   return L.join('\n');
 }
+function genComp() {
+  return ['%', 'O3001 (DEMO G41/G42: KONTUR LUAR + KANTONG BULAT)', 'G21 G17 G40 G49 G80 G90 G54',
+    'T1 M6', 'G0 G90 G54 X-56. Y-14. S8000 M3', 'G43 H1 Z30.', 'G0 Z5.',
+    '(--- KONTUR LUAR 70X50 R8: PRA-FINISH, SISA 0.4 MM, AUS +0.4 ---)',
+    'G10 L13 P1 R0.4', 'G1 Z-6. F300', 'M98 P9100', 'G0 Z5.', 'G0 X-56. Y-14.',
+    '(--- FINISHING: AUS 0 ---)', 'G10 L13 P1 R0.', 'G1 Z-6. F300', 'M98 P9100', 'G0 Z5.',
+    '(--- KANTONG BULAT R12 DENGAN G42 ---)', 'G0 X0. Y0.', 'G1 Z-4. F300',
+    'G42 D1 G1 X12. Y0. F800', 'G2 X12. Y0. I-12. J0.', 'G40 G1 X0. Y0.', 'G0 Z30.',
+    'M5', 'G91 G28 Z0.', 'G90', 'M30',
+    'O9100 (SUB KONTUR 70X50 R8, G41, SEARAH JARUM JAM)',
+    'G41 D1 G1 X-35. Y-14. F800', 'G1 Y17.', 'G2 X-27. Y25. R8.', 'G1 X27.', 'G2 X35. Y17. R8.', 'G1 Y-17.',
+    'G2 X27. Y-25. R8.', 'G1 X-27.', 'G2 X-35. Y-17. R8.', 'G1 Y-5.', 'G40 G1 X-56. Y-5.', 'M99', '%'].join('\n');
+}
 function macroSub() {
   return ['O9001 (SUB BOR SATU LUBANG: #24=X #25=Y #26=Z)', 'IF [#26 GT 0.] THEN #3000=101 (Z HARUS NEGATIF)',
     'G0 X#24 Y#25', 'G98 G83 Z#26 R2. Q4. F250', 'G80', 'M99'];
@@ -832,6 +1052,7 @@ const SAMPLES = [
   { id: 'f-full', label: 'FANUC · Demo lengkap (facing, kantong, bor G83, 3D)', dialect: 'fanuc', text: () => genDemo('fanuc', true) },
   { id: 'f-fast', label: 'FANUC · Demo cepat (tanpa permukaan 3D)', dialect: 'fanuc', text: () => genDemo('fanuc', false) },
   { id: 's-full', label: 'SIEMENS · Demo lengkap (CYCLE83 + MCALL)', dialect: 'siemens', text: () => genDemo('siemens', true) },
+  { id: 'f-comp', label: 'FANUC · Kompensasi radius G41/G42 (kontur + kantong)', dialect: 'fanuc', text: genComp },
   { id: 'f-macro', label: 'FANUC · Macro B (WHILE, G65, M99, ekspresi)', dialect: 'fanuc', text: genMacro },
   { id: 'f-malarm', label: 'FANUC · Macro B: alarm #3000', dialect: 'fanuc', text: () => ['%', 'O2002 (UJI ALARM MAKRO #3000: Z POSITIF)', 'G21 G17 G40 G49 G80 G90 G54',
     'T3 M6', 'G0 G90 G54 X0. Y0. S3000 M3', 'G43 H3 Z30.', 'G65 P9001 X10. Y10. Z5.', 'M30'].concat(macroSub(), ['%']).join('\n') },
@@ -1064,9 +1285,10 @@ function setToolVisual(id) {
 }
 
 /* ---------- Lintasan alat (preview) ---------- */
-let pathPreview = null, pathDone = null, segBefore = [];
-function buildPath(moves) {
-  for (const o of [pathPreview, pathDone]) if (o) { scene.remove(o); o.geometry.dispose(); }
+let pathPreview = null, pathDone = null, pathProg = null, segBefore = [];
+function buildPath(moves, contour) {
+  for (const o of [pathPreview, pathDone, pathProg]) if (o) { scene.remove(o); o.geometry.dispose(); }
+  pathProg = null;
   const segs = moves.filter(m => m.kind === 'feed' || m.kind === 'rapid');
   const pos = new Float32Array(segs.length * 6), c1 = new Float32Array(segs.length * 6), c2 = new Float32Array(segs.length * 6);
   segBefore = new Array(moves.length + 1); let k = 0;
@@ -1089,6 +1311,11 @@ function buildPath(moves) {
   pathDone.geometry.setDrawRange(0, 0);
   pathPreview.visible = pathDone.visible = showPath;
   scene.add(pathPreview); scene.add(pathDone);
+  if (contour && contour.length) {                       // kontur terprogram (sebelum offset kompensasi radius)
+    const g3 = new THREE.BufferGeometry(); g3.setAttribute('position', new THREE.BufferAttribute(new Float32Array(contour), 3));
+    pathProg = new THREE.LineSegments(g3, new THREE.LineBasicMaterial({ color: 0xffe2a0, transparent: true, opacity: 0.8, depthTest: false, blending: THREE.AdditiveBlending }));
+    pathProg.renderOrder = 7; pathProg.frustumCulled = false; pathProg.visible = showPath; scene.add(pathProg);
+  }
 }
 
 /* ---------- Benda kerja: heightmap (Z-map) ---------- */
@@ -1269,7 +1496,7 @@ function stepChips(dt) {
    =================================================================== */
 let prog = null, moves = [], mi = 0, dist = 0, evtT = 0, playing = false, stepMode = false, stepLine = -1;
 let speed = 15, alarm = null, showPath = true;
-const cur = { x: HOME.x, y: HOME.y, z: HOME.z, tool: 1, rpm: 0, spin: false, kind: 'idle', line: -1, f: 0 };
+const cur = { x: HOME.x, y: HOME.y, z: HOME.z, tool: 1, rpm: 0, spin: false, kind: 'idle', line: -1, f: 0, comp: 0 };
 let spinAngle = 0, frameRemoved = 0;
 
 function setPose(x, y, z) {
@@ -1297,7 +1524,7 @@ function collisionCheck() {
 
 function loadProgram(text, dialect) {
   prog = parseProgram(text, dialect); moves = prog.moves;
-  buildPath(moves);
+  buildPath(moves, prog.contour);
   const s = prog.stats;
   $('sMoves').textContent = s.count.toLocaleString('id-ID');
   $('sTime').textContent = fmtTime(s.time);
@@ -1345,6 +1572,7 @@ function seek(k) {
     setTool(first ? 1 : m.tool); cur.spin = first ? false : m.spin; cur.rpm = first ? 0 : m.rpm; cur.line = first ? -1 : m.line;
   }
   cur.kind = k >= moves.length ? 'done' : 'idle';
+  cur.comp = 0;
   if (k === 0) { cur.line = -1; cur.f = 0; }
   chLife.fill(0); chPos.fill(-9999);
   pathDone.geometry.setDrawRange(0, 2 * segBefore[Math.min(k, moves.length)]);
@@ -1355,7 +1583,7 @@ function advance(dt) {
   let budget = dt * speed; const t0 = performance.now(); frameRemoved = 0;
   while (budget > 1e-9 && mi < moves.length && !alarm) {
     const m = moves[mi];
-    cur.line = m.line; cur.spin = m.spin; cur.rpm = m.rpm; cur.kind = m.kind;
+    cur.line = m.line; cur.spin = m.spin; cur.rpm = m.rpm; cur.kind = m.kind; cur.comp = m.comp || 0;
     if (m.kind === 'feed' || m.kind === 'rapid') {
       if (cur.tool !== m.tool) setTool(m.tool);
       cur.f = m.f;
@@ -1399,6 +1627,7 @@ function setStatus() {
   else if (cur.kind === 'dwell') { cls = 'tool'; txt = 'Dwell'; }
   else if (cur.kind === 'rapid') { cls = 'rapid'; txt = 'Rapid (G0)'; }
   else if (cur.kind === 'feed') { cls = 'run'; txt = frameRemoved > 0 ? 'Memotong' : 'Feed (G1/G2/G3)'; }
+  if (cur.comp && playing && !alarm && (cur.kind === 'feed' || cur.kind === 'rapid')) txt += ' · G' + cur.comp;
   const el = $('status'), k = 'chip glass ' + cls;
   if (hudCache.stCls !== k) { hudCache.stCls = k; el.className = k; }
   if (hudCache.stTxt !== txt) { hudCache.stTxt = txt; el.querySelector('span').textContent = txt; }
@@ -1460,8 +1689,8 @@ $('file').addEventListener('change', e => {
   const r = new FileReader(); r.onload = () => { setProgramText(String(r.result)); }; r.readAsText(f); e.target.value = '';
 });
 function renderCodes() {
-  const base = 'G0 G1 G2 G3 G4 G17 G20 G21 G28 G40 G43 G49 G54–G59 G80 G81 G82 G83 G90 G91 G94 G95 G98 G99 M0 M2 M3 M4 M5 M6 M8 M9 M30 S F T'.split(' ');
-  const sie = ['MCALL', 'CYCLE81', 'CYCLE82', 'CYCLE83', 'N…'];
+  const base = 'G0 G1 G2 G3 G4 G10 G17 G20 G21 G28 G40 G41 G42 G43 G49 G54–G59 G80 G81 G82 G83 G90 G91 G94 G95 G98 G99 M0 M2 M3 M4 M5 M6 M8 M9 M30 S F T'.split(' ');
+  const sie = ['MCALL', 'CYCLE81', 'CYCLE82', 'CYCLE83', 'N…', 'G450', 'G451'];
   const mac = ['#n=', 'IF GOTO', 'IF THEN', 'WHILE DO END', 'G65', 'M98', 'M99', 'SIN COS TAN', 'ATAN ASIN ACOS', 'SQRT ABS', 'ROUND FIX FUP', 'LN EXP', 'EQ NE GT LT GE LE', 'AND OR XOR MOD', '#3000'];
   const list = $('dialect').value === 'siemens' ? base.filter(c => !/^G8[123]|G98|G99/.test(c)).concat(sie) : base.concat(mac);
   const box = $('codes'); box.textContent = '';
@@ -1544,7 +1773,7 @@ document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('cl
   colorMode = b.dataset.mode; document.querySelectorAll('#modeSeg button').forEach(x => x.classList.toggle('on', x === b)); recolorAll();
 }));
 function toggle(btn, fn) { btn.addEventListener('click', () => { const on = btn.getAttribute('aria-pressed') !== 'true'; btn.setAttribute('aria-pressed', String(on)); fn(on); }); }
-toggle($('tPath'), on => { showPath = on; pathPreview.visible = pathDone.visible = on; });
+toggle($('tPath'), on => { showPath = on; pathPreview.visible = pathDone.visible = on; if (pathProg) pathProg.visible = on; });
 toggle($('tMach'), on => { machineMoving.forEach(m => m.visible = on); machineStatic.visible = on; });
 toggle($('tChips'), on => { showChips = on; if (!on) { chLife.fill(0); chPos.fill(-9999); chGeo.attributes.position.needsUpdate = true; } });
 $('res').addEventListener('change', () => { buildStock(+$('res').value); seek(mi); });

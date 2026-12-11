@@ -11,4 +11,6 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Custom Macro B (FANUC):** variabel lokal `#1–#33`, umum `#100–#199` dan `#500–#999`, variabel sistem `#5001–#5003` (posisi) dan `#3000` (alarm); ekspresi dengan `[ ]`, operator `+ - * / MOD AND OR XOR`, pembanding `EQ NE GT LT GE LE`, fungsi `SIN COS TAN ASIN ACOS ATAN SQRT ABS ROUND FIX FUP LN EXP`; `IF [..] GOTO n`, `IF [..] THEN #n=..`, `WHILE [..] DO m` / `END m`, `GOTO n`, subprogram `M98 P.. L..` / `M99` dan `G65 P.. A.. B..` dengan subprogram `O....` di file yang sama.
 
+**Kompensasi radius pahat (FANUC):** `G41` (kiri) / `G42` (kanan) dengan `D..` (radius dari pahat, atau `G10 L12 P.. R..` untuk geometri dan `G10 L13 P.. R..` untuk aus), `G40` untuk batal. Startup/cancel tipe A, sudut dalam dipangkas (perpotongan garis/busur), sudut luar diberi busur radius pahat, peringatan bila terjadi gouge atau G40 hilang. Kontur terprogram ditampilkan sebagai garis kuning terang di samping lintasan pusat pahat. Batasan: bidang XY (G17), tanpa lead-in/out otomatis, siklus G81–G83 dan M6 membatalkan kompensasi.
+
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.
