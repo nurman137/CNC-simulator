@@ -9,4 +9,6 @@ Prototipe simulator CNC milling 3 sumbu yang berjalan di browser (satu file, `in
 
 Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
-Belum didukung: kompensasi radius G41/G42, makro dan variabel, sumbu rotari (5-axis), bubut.
+**Custom Macro B (FANUC):** variabel lokal `#1–#33`, umum `#100–#199` dan `#500–#999`, variabel sistem `#5001–#5003` (posisi) dan `#3000` (alarm); ekspresi dengan `[ ]`, operator `+ - * / MOD AND OR XOR`, pembanding `EQ NE GT LT GE LE`, fungsi `SIN COS TAN ASIN ACOS ATAN SQRT ABS ROUND FIX FUP LN EXP`; `IF [..] GOTO n`, `IF [..] THEN #n=..`, `WHILE [..] DO m` / `END m`, `GOTO n`, subprogram `M98 P.. L..` / `M99` dan `G65 P.. A.. B..` dengan subprogram `O....` di file yang sama.
+
+Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.
