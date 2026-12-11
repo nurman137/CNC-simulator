@@ -15,4 +15,6 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Tabel offset (tab Pahat):** diameter, panjang sebenarnya (L), offset H di kontroler, dan aus radius per pahat, bisa ditambah sampai T24, plus offset benda kerja G54–G59. `G43 Hn` / `G49` (FANUC; di SIEMENS panjang aktif otomatis), `G53` (koordinat mesin), `G10 L2 Pn` (set offset benda kerja), `G10 L10` (geometri H). Bila H ≠ L, ujung pahat bergeser sebesar selisihnya, jadi salah offset kelihatan sebagai tabrakan atau udara. Contoh program bergaya post CAM (nomor N, `G91.1`, `G41` dengan busur `R`, `G83`) dan uji offset G55/G53 tersedia di menu contoh.
 
+**Siklus dan bidang tambahan:** FANUC `G84`/`G74` (tapping, bisa dengan `G95` feed per putaran), `G85`, `G86`, `G88`, `G89` (boring) dan `G76` (fine boring dengan geser `Q`); SIEMENS `CYCLE84` (tapping, pitch dari `PIT` atau `MPIT`) dan `CYCLE85` (boring dengan `FFR`/`RFF`). Bidang `G18` (ZX) dan `G19` (YZ) untuk busur `G2/G3` dengan `I/J/K` atau `R`. Kompensasi radius tetap hanya di G17. Spindel terbalik saat tapping dan orientasi spindel G76/G87 tidak dimodelkan, dan `G87` belum didukung.
+
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.
