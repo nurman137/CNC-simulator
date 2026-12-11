@@ -23,4 +23,8 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Ukuran stok bisa diatur (tab Ringkasan):** P (X) dan L (Y) 20–140 mm, T (Z) 5–35 mm. Stok berpusat di X0 Y0 dengan sisi atas di Z0, dan program tetap lewat offset G54–G59. Ragum, rahang, paralel, dan deteksi tabrakan menyesuaikan ukuran stok. Z-map memakai grid persegi pada sisi terpanjang.
 
+**Pemeriksa gaya post (tab Ringkasan):** setiap program diperiksa untuk pola yang sering bermasalah pada keluaran post processor, dengan tingkat tinggi/sedang/rendah dan lompat ke baris saat diklik. Tinggi: potong tanpa spindel, potong pertama setelah ganti pahat tanpa `G43`, titik akhir busur tidak tepat di lingkaran (FANUC biasanya alarm P/S 20). Sedang: baris pengaman awal tidak lengkap (`G17 G40 G49 G80 G90 G21`), `M6` tidak di Z home, `M3` tanpa `S`, `G0` turun ke Z negatif atau bergerak di XY pada Z rendah. Rendah: `M6` atau `M30` tanpa `M5`, tanpa `M30`, `G43 H` tidak sama dengan nomor T. Hasilnya ikut di laporan verifikasi.
+
+**Gaya penulisan CAM:** FANUC `G00/G01/M03`, nol di depan, tanpa spasi (`G01X10.Y10.F800.`), blok skip `/`, komentar `(MSG,..)`. SIEMENS `T="NAMA"` (dipetakan ke nomor sesuai urutan), `CR=` radius busur, `X=AC(..)`/`X=IC(..)`, `I=AC(..) J=AC(..)` (pusat busur absolut). Prosedur Siemens yang belum didukung (mis. `HOLES1`, `POCKET3`) dilewati dengan peringatan jelas.
+
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.
