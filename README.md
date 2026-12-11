@@ -19,6 +19,8 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Laporan verifikasi (tab Ringkasan):** tombol *Buat laporan verifikasi* menjalankan seluruh program tanpa animasi, lalu menampilkan hasil LULUS/PERLU DICEK/GAGAL, waktu siklus, jarak feed dan rapid, material terambil, rincian per pahat (waktu, Z terdalam, RPM, feed maksimum, selisih H dan L), semua alarm (rapid ke material, potong tanpa spindel, tabrakan ragum/meja) dan peringatan parser. Bisa disalin atau diunduh sebagai `.txt`.
 
-**Impor pahat dari komentar:** tombol di tab Pahat (dan otomatis saat membuka file `.nc`) membaca komentar header seperti `(T1 D=10. ENDMILL / T3 D=6. BOR)` atau `; T2 BALL D6` untuk mengisi diameter dan jenis pahat. Ukuran stok di komentar hanya dibandingkan dengan stok simulator (100×100×20 mm) dan diberi catatan bila berbeda, belum bisa mengubah ukuran stok.
+**Impor pahat dari komentar:** tombol di tab Pahat (dan otomatis saat membuka file `.nc`) membaca komentar header seperti `(T1 D=10. ENDMILL / T3 D=6. BOR)` atau `; T2 BALL D6` untuk mengisi diameter dan jenis pahat. Ukuran stok di komentar (mis. `(STOK 120X80X25)`) ikut diterapkan bila dalam batas simulator.
+
+**Ukuran stok bisa diatur (tab Ringkasan):** P (X) dan L (Y) 20–140 mm, T (Z) 5–35 mm. Stok berpusat di X0 Y0 dengan sisi atas di Z0, dan program tetap lewat offset G54–G59. Ragum, rahang, paralel, dan deteksi tabrakan menyesuaikan ukuran stok. Z-map memakai grid persegi pada sisi terpanjang.
 
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.

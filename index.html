@@ -77,6 +77,11 @@ main{display:grid;grid-template-columns:minmax(320px,390px) minmax(0,1fr);min-he
 .tf input,.wrow input,.tadd select{width:100%;min-width:0;box-sizing:border-box;background:#0a0f14;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 6px;font:400 12.5px var(--mono)}
 .tadd{display:flex;gap:8px}.tadd select{width:auto;flex:1;font-family:inherit}
 .rep{margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0a0f14;color:#cde0ef;font:400 12px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+.stockbox{display:flex;flex-direction:column;gap:6px}
+.stockbox .sl{color:var(--muted);font-size:12px}
+.sf{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.sf label{display:flex;flex-direction:column;gap:2px;font:500 11px var(--mono);color:var(--muted)}
+.sf input{width:100%;min-width:0;box-sizing:border-box;background:#0a0f14;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 6px;font:400 12.5px var(--mono)}
 .rep-actions{display:flex;gap:8px;flex-wrap:wrap}
 .thint{margin:0;color:var(--muted);font-size:12.5px;line-height:1.5}
 .thint code{color:var(--accent)}
@@ -218,7 +223,12 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
             <div class="stat"><span>Jarak feed</span><output id="sFeed">0 m</output></div>
             <div class="stat"><span>Jarak rapid</span><output id="sRapid">0 m</output></div>
             <div class="stat"><span>Material terambil</span><output id="sVol">0.0 cm³</output></div>
-            <div class="stat"><span>Benda kerja</span><output>100×100×20</output></div>
+            <div class="stat"><span>Benda kerja</span><output id="sStock">100×100×20</output></div>
+          </div>
+          <div class="stockbox">
+            <span class="sl">Ukuran stok (mm), pusat di X0 Y0, atas Z0</span>
+            <div class="sf"><label>P (X)<input type="number" id="stW" min="20" max="140" step="1" value="100"></label><label>L (Y)<input type="number" id="stD" min="20" max="140" step="1" value="100"></label><label>T (Z)<input type="number" id="stT" min="5" max="35" step="1" value="20"></label></div>
+            <span class="sl" id="stMsg">Batas: P dan L 20–140 mm, T 5–35 mm. Ragum menyesuaikan.</span>
           </div>
           <div class="rep-actions"><button type="button" class="btn" id="btnReport">Buat laporan verifikasi</button></div>
           <div id="repBox" hidden>
@@ -231,7 +241,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
           <h3>Kode yang didukung</h3>
           <div class="codes" id="codes"></div>
           <div id="mvBox" hidden><h3>Variabel makro (nilai akhir)</h3><div class="codes" id="mvList"></div></div>
-          <p class="note" id="noSup">Kompensasi radius memakai radius pahat (atau G10 L12/L13 untuk D). Belum didukung: R-parameter Siemens, sumbu rotari, bidang G18/G19.</p>
+          <p class="note" id="noSup">Kompensasi radius memakai radius pahat (atau G10 L12/L13 untuk D). Belum didukung: R-parameter Siemens, sumbu rotari, G87, kompensasi radius di luar G17.</p>
           <h3>Pintasan</h3>
           <p class="note"><code>Spasi</code> putar/jeda · <code>S</code> satu baris · <code>R</code> reset</p>
         </div>
@@ -295,7 +305,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 /* ===================================================================
    Konstanta mesin dan benda kerja
    =================================================================== */
-const STOCK = { w: 100, t: 20, half: 50 };          // 100 x 100 x 20 mm, sisi atas di Z = 0
+const STOCK = { w: 100, d: 100, t: 20, half: 50 };  // lebar X x dalam Y x tebal Z (mm), pusat di X0 Y0, sisi atas di Z = 0
+const STOCK_LIMIT = { w: [20, 140], d: [20, 140], t: [5, 35] };
 const HOME = { x: 0, y: 0, z: 40 };
 const RAPID = 12000;                                  // mm/menit
 const TOOLCHANGE_S = 3.5;
@@ -309,10 +320,7 @@ const TOOLS = {
 };
 // Offset benda kerja G54–G59: posisi nol program dalam koordinat mesin (= koordinat dunia simulator, atas stok Z0)
 const WCS = {}; for (let k = 54; k <= 59; k++) WCS[k] = { x: 0, y: 0, z: 0 };
-const JAWS = [
-  { x0: 50.05, x1: 75, y0: -60, y1: 60, z0: -35, z1: -12 },
-  { x0: -75, x1: -50.05, y0: -60, y1: 60, z0: -35, z1: -12 }
-];
+let JAWS = [];                                       // diisi buildVise() mengikuti ukuran stok
 
 /* ===================================================================
    Parser G-code (FANUC dan SIEMENS) -> daftar gerakan netral
@@ -1305,23 +1313,32 @@ const fixture = new THREE.Group(); scene.add(fixture);
 const machineStatic = new THREE.Group(); scene.add(machineStatic);
 box(300, 300, 8, MAT.table, 0, 0, -49, fixture);
 for (const y of [-100, -50, 0, 50, 100]) box(300, 7, 1.2, MAT.paintDark, 0, y, -44.7, fixture);
-box(156, 120, 10, MAT.vise, 0, 0, -40, fixture);
-for (const j of JAWS) {
-  const cx = (j.x0 + j.x1) / 2;
-  box(j.x1 - j.x0, j.y1 - j.y0, j.z1 - j.z0, MAT.vise, cx, 0, (j.z0 + j.z1) / 2, fixture);
-  const sx = j.x0 > 0 ? j.x0 + 0.02 : j.x1 - 0.02;
-  box(0.6, 100, 14, MAT.steel, sx + (j.x0 > 0 ? 0.3 : -0.3), 0, -19, fixture);       // sisipan rahang baja
+const viseGroup = new THREE.Group(); fixture.add(viseGroup);
+function buildVise() {
+  while (viseGroup.children.length) { const o = viseGroup.children.pop(); o.traverse(n => { if (n.geometry) n.geometry.dispose(); }); }
+  const hx = STOCK.w / 2, T = STOCK.t, grip = Math.min(8, T * 0.5), jt = 25;
+  const jl = Math.max(120, STOCK.d + 10), zTop = -T + grip;                       // panjang rahang, tinggi atas rahang
+  JAWS = [
+    { x0: hx + 0.05, x1: hx + jt, y0: -jl / 2, y1: jl / 2, z0: -35, z1: zTop },
+    { x0: -hx - jt, x1: -hx - 0.05, y0: -jl / 2, y1: jl / 2, z0: -35, z1: zTop }
+  ];
+  box(2 * (hx + jt) + 6, jl, 10, MAT.vise, 0, 0, -40, viseGroup);
+  for (const j of JAWS) {
+    const cx = (j.x0 + j.x1) / 2;
+    box(j.x1 - j.x0, j.y1 - j.y0, j.z1 - j.z0, MAT.vise, cx, 0, (j.z0 + j.z1) / 2, viseGroup);
+    const sx = j.x0 > 0 ? j.x0 + 0.02 : j.x1 - 0.02, sh = grip + 6;
+    box(0.6, jl - 20, sh, MAT.steel, sx + (j.x0 > 0 ? 0.3 : -0.3), 0, zTop - sh / 2, viseGroup);   // sisipan rahang baja
+  }
+  box(Math.max(10, STOCK.w - 8), Math.max(10, STOCK.d), 35 - T, MAT.steel, 0, 0, -(35 + T) / 2, viseGroup);   // paralel di bawah benda kerja
+  { // tuas ragum: batang ulir ke arah +X dengan pegangan bola oranye
+    const ox = hx + jt, sg = new THREE.CylinderGeometry(5, 5, 60, 24); sg.rotateZ(Math.PI / 2);
+    const sc = shadowed(new THREE.Mesh(sg, MAT.darkSteel)); sc.position.set(ox + 30, 0, -28); viseGroup.add(sc);
+    const hg = new THREE.CylinderGeometry(2.6, 2.6, 56, 16);
+    const hd = shadowed(new THREE.Mesh(hg, MAT.steel)); hd.position.set(ox + 62, 0, -28); viseGroup.add(hd);
+    for (const sy of [-1, 1]) { const bl = shadowed(new THREE.Mesh(new THREE.SphereGeometry(5.5, 24, 16), MAT.accent)); bl.position.set(ox + 62, sy * 28, -28); viseGroup.add(bl); }
+  }
 }
-box(92, 100, 15, MAT.steel, 0, 0, -27.5, fixture);                                       // paralel di bawah benda kerja
-{ // tuas ragum: batang ulir ke arah +X dengan pegangan bola oranye
-  const sg = new THREE.CylinderGeometry(5, 5, 60, 24); sg.rotateZ(Math.PI / 2);
-  const sc = shadowed(new THREE.Mesh(sg, MAT.darkSteel)); sc.position.set(105, 0, -28); fixture.add(sc);
-  const hg = new THREE.CylinderGeometry(2.6, 2.6, 56, 16);
-  const hd = shadowed(new THREE.Mesh(hg, MAT.steel)); hd.position.set(137, 0, -28); fixture.add(hd);
-  hd.rotation.x = 0;
-  for (const sy of [-1, 1]) { const bl = shadowed(new THREE.Mesh(new THREE.SphereGeometry(5.5, 24, 16), MAT.accent)); bl.position.set(137, sy * 28, -28); fixture.add(bl); }
-  hd.rotation.set(0, 0, 0);
-}
+buildVise();
 box(400, 380, 62, MAT.paint, 0, 0, -84, machineStatic);                                  // dasar mesin
 box(404, 384, 14, MAT.paintDark, 0, 0, -108, machineStatic);
 for (const sx of [-1, 1]) {
@@ -1447,15 +1464,18 @@ let colorMode = 'real';
 function buildStock(n) {
   if (stockMesh) { scene.remove(stockMesh); stockMesh.geometry.dispose(); }
   if (sideMesh) { scene.remove(sideMesh); sideMesh.geometry.dispose(); }
-  N = n; const V = N + 1, cs = STOCK.w / N;
-  const H = new Float32Array(V * V), CUT = new Float32Array(V * V), grain = new Float32Array(V * V);
-  const pos = new Float32Array(V * V * 3), nor = new Float32Array(V * V * 3), col = new Float32Array(V * V * 3);
-  for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) {
-    const idx = j * V + i; pos[idx * 3] = -STOCK.half + i * cs; pos[idx * 3 + 1] = -STOCK.half + j * cs; nor[idx * 3 + 2] = 1;
+  N = n;
+  const hx = STOCK.w / 2, hy = STOCK.d / 2, cs = Math.max(STOCK.w, STOCK.d) / N;
+  const NX = Math.max(2, Math.round(STOCK.w / cs)), NY = Math.max(2, Math.round(STOCK.d / cs));
+  const V = NX + 1, VY = NY + 1, csx = STOCK.w / NX, csy = STOCK.d / NY, M = Math.max(NX, NY) + 1;
+  const H = new Float32Array(V * VY), CUT = new Float32Array(V * VY), grain = new Float32Array(V * VY);
+  const pos = new Float32Array(V * VY * 3), nor = new Float32Array(V * VY * 3), col = new Float32Array(V * VY * 3);
+  for (let j = 0; j < VY; j++) for (let i = 0; i < V; i++) {
+    const idx = j * V + i; pos[idx * 3] = -hx + i * csx; pos[idx * 3 + 1] = -hy + j * csy; nor[idx * 3 + 2] = 1;
     grain[idx] = (Math.random() - 0.5) * 0.05;
   }
-  const index = new Uint32Array(N * N * 6); let q = 0;
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  const index = new Uint32Array(NX * NY * 6); let q = 0;
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
     const a = j * V + i, b = a + 1, c = a + V, d = c + 1;
     index[q++] = a; index[q++] = b; index[q++] = d; index[q++] = a; index[q++] = d; index[q++] = c;
   }
@@ -1468,26 +1488,26 @@ function buildStock(n) {
   stockMesh = shadowed(new THREE.Mesh(geo, MAT.stock)); stockMesh.frustumCulled = false; scene.add(stockMesh);
 
   // Dinding samping: 4 jalur, atas mengikuti heightmap
-  const sp = new Float32Array(4 * V * 2 * 3), sn = new Float32Array(4 * V * 2 * 3), si = [];
+  const sp = new Float32Array(4 * M * 2 * 3), sn = new Float32Array(4 * M * 2 * 3), si = [];
   const sides = [
-    { n: [0, -1, 0], p: i => [-STOCK.half + i * cs, -STOCK.half], h: i => i },
-    { n: [1, 0, 0], p: i => [STOCK.half, -STOCK.half + i * cs], h: i => i * V + N },
-    { n: [0, 1, 0], p: i => [STOCK.half - i * cs, STOCK.half], h: i => N * V + (N - i) },
-    { n: [-1, 0, 0], p: i => [-STOCK.half, STOCK.half - i * cs], h: i => (N - i) * V }
+    { n: [0, -1, 0], cnt: NX, p: i => [-hx + i * csx, -hy], h: i => i },
+    { n: [1, 0, 0], cnt: NY, p: i => [hx, -hy + i * csy], h: i => i * V + NX },
+    { n: [0, 1, 0], cnt: NX, p: i => [hx - i * csx, hy], h: i => NY * V + (NX - i) },
+    { n: [-1, 0, 0], cnt: NY, p: i => [-hx, hy - i * csy], h: i => (NY - i) * V }
   ];
   sides.forEach((sd, s) => {
-    for (let i = 0; i <= N; i++) {
-      const xy = sd.p(i), base = (s * V + i) * 2;
+    for (let i = 0; i <= sd.cnt; i++) {
+      const xy = sd.p(i), base = (s * M + i) * 2;
       sp.set([xy[0], xy[1], 0], base * 3); sp.set([xy[0], xy[1], -STOCK.t], (base + 1) * 3);
       sn.set(sd.n, base * 3); sn.set(sd.n, (base + 1) * 3);
-      if (i < N) { const t0 = base, b0 = base + 1, t1 = base + 2, b1 = base + 3; si.push(b0, b1, t1, b0, t1, t0); }
+      if (i < sd.cnt) { const t0 = base, b0 = base + 1, t1 = base + 2, b1 = base + 3; si.push(b0, b1, t1, b0, t1, t0); }
     }
   });
   const sgeo = new THREE.BufferGeometry();
   const sPos = new THREE.BufferAttribute(sp, 3).setUsage(THREE.DynamicDrawUsage);
   sgeo.setAttribute('position', sPos); sgeo.setAttribute('normal', new THREE.BufferAttribute(sn, 3)); sgeo.setIndex(si);
   sideMesh = shadowed(new THREE.Mesh(sgeo, MAT.stockSide)); sideMesh.frustumCulled = false; scene.add(sideMesh);
-  G = { N, V, cs, H, CUT, grain, pos, nor, col, aPos, aNor, aCol, sPos, sp, sides, dj0: 1e9, dj1: -1, di0: 1e9, di1: -1, removed: 0 };
+  G = { N, NX, NY, V, VY, M, cs, csx, csy, hx, hy, H, CUT, grain, pos, nor, col, aPos, aNor, aCol, sPos, sp, sides, dj0: 1e9, dj1: -1, di0: 1e9, di1: -1, removed: 0 };
   refreshMesh(true);
 }
 function colorAt(idx, h, out) {
@@ -1506,15 +1526,15 @@ const tmpC = [0, 0, 0];
 function refreshMesh(full) {
   if (!G) return;
   let j0, j1, i0, i1;
-  if (full) { j0 = 0; j1 = G.N; i0 = 0; i1 = G.N; }
-  else { if (G.dj1 < 0) return; j0 = Math.max(0, G.dj0 - 1); j1 = Math.min(G.N, G.dj1 + 1); i0 = Math.max(0, G.di0 - 1); i1 = Math.min(G.N, G.di1 + 1); }
-  const { H, V, cs, pos, nor, col, N } = G;
+  if (full) { j0 = 0; j1 = G.NY; i0 = 0; i1 = G.NX; }
+  else { if (G.dj1 < 0) return; j0 = Math.max(0, G.dj0 - 1); j1 = Math.min(G.NY, G.dj1 + 1); i0 = Math.max(0, G.di0 - 1); i1 = Math.min(G.NX, G.di1 + 1); }
+  const { H, V, csx, csy, pos, nor, col, NX, NY } = G;
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const idx = j * V + i, h = H[idx];
       pos[idx * 3 + 2] = h;
-      const hl = H[idx - (i > 0 ? 1 : 0)], hr = H[idx + (i < N ? 1 : 0)], hd = H[idx - (j > 0 ? V : 0)], hu = H[idx + (j < N ? V : 0)];
-      const nx = (hl - hr) / ((i > 0 && i < N ? 2 : 1) * cs), ny = (hd - hu) / ((j > 0 && j < N ? 2 : 1) * cs);
+      const hl = H[idx - (i > 0 ? 1 : 0)], hr = H[idx + (i < NX ? 1 : 0)], hd = H[idx - (j > 0 ? V : 0)], hu = H[idx + (j < NY ? V : 0)];
+      const nx = (hl - hr) / ((i > 0 && i < NX ? 2 : 1) * csx), ny = (hd - hu) / ((j > 0 && j < NY ? 2 : 1) * csy);
       const inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
       nor[idx * 3] = nx * inv; nor[idx * 3 + 1] = ny * inv; nor[idx * 3 + 2] = inv;
       colorAt(idx, h, tmpC); col[idx * 3] = tmpC[0]; col[idx * 3 + 1] = tmpC[1]; col[idx * 3 + 2] = tmpC[2];
@@ -1525,13 +1545,13 @@ function refreshMesh(full) {
     a.needsUpdate = true;
   }
   // tepi samping mengikuti tinggi heightmap
-  G.sides.forEach((sd, s) => { for (let i = 0; i <= N; i++) G.sp[((s * V + i) * 2) * 3 + 2] = H[sd.h(i)]; });
+  G.sides.forEach((sd, s) => { for (let i = 0; i <= sd.cnt; i++) G.sp[((s * G.M + i) * 2) * 3 + 2] = H[sd.h(i)]; });
   G.sPos.needsUpdate = true;
   G.dj0 = 1e9; G.dj1 = -1; G.di0 = 1e9; G.di1 = -1;
 }
 function recolorAll() {
   if (!G) return;
-  for (let idx = 0; idx < G.V * G.V; idx++) { colorAt(idx, G.H[idx], tmpC); G.col[idx * 3] = tmpC[0]; G.col[idx * 3 + 1] = tmpC[1]; G.col[idx * 3 + 2] = tmpC[2]; }
+  for (let idx = 0; idx < G.V * G.VY; idx++) { colorAt(idx, G.H[idx], tmpC); G.col[idx * 3] = tmpC[0]; G.col[idx * 3 + 1] = tmpC[1]; G.col[idx * 3 + 2] = tmpC[2]; }
   G.aCol.updateRange.count = -1; G.aCol.needsUpdate = true;
 }
 function resetStock() {
@@ -1543,15 +1563,15 @@ function resetStock() {
 // Menempelkan profil pahat pada heightmap. Mengembalikan volume terambil (mm³).
 function stamp(x, y, z, T) {
   if (z >= 0) return 0;
-  const R = T.d / 2, R2 = R * R, { N, V, cs, H, CUT } = G, half = STOCK.half;
-  const i0 = Math.max(0, Math.ceil((x - R + half) / cs)), i1 = Math.min(N, Math.floor((x + R + half) / cs));
-  const j0 = Math.max(0, Math.ceil((y - R + half) / cs)), j1 = Math.min(N, Math.floor((y + R + half) / cs));
+  const R = T.d / 2, R2 = R * R, { NX, NY, V, csx, csy, H, CUT, hx, hy } = G;
+  const i0 = Math.max(0, Math.ceil((x - R + hx) / csx)), i1 = Math.min(NX, Math.floor((x + R + hx) / csx));
+  const j0 = Math.max(0, Math.ceil((y - R + hy) / csy)), j1 = Math.min(NY, Math.floor((y + R + hy) / csy));
   if (i0 > i1 || j0 > j1) return 0;
   const type = T.type, floor = -STOCK.t; let rem = 0;
   for (let j = j0; j <= j1; j++) {
-    const dy = -half + j * cs - y, dy2 = dy * dy, row = j * V;
+    const dy = -hy + j * csy - y, dy2 = dy * dy, row = j * V;
     for (let i = i0; i <= i1; i++) {
-      const dx = -half + i * cs - x, r2 = dx * dx + dy2;
+      const dx = -hx + i * csx - x, r2 = dx * dx + dy2;
       if (r2 > R2) continue;
       let zt;
       if (type === 'ball') zt = z + R - Math.sqrt(R2 - r2);
@@ -1563,7 +1583,7 @@ function stamp(x, y, z, T) {
     }
   }
   if (j0 < G.dj0) G.dj0 = j0; if (j1 > G.dj1) G.dj1 = j1; if (i0 < G.di0) G.di0 = i0; if (i1 > G.di1) G.di1 = i1;
-  return rem * cs * cs;
+  return rem * csx * csy;
 }
 function cutSegment(m, p0, p1, fast) {
   const T = TOOLS[m.tool] || TOOLS[1], dist = p1 - p0; if (dist <= 0) return 0;
@@ -1852,7 +1872,7 @@ function renderToolList() {
   imp.addEventListener('click', () => {
     const r = importToolsFromText(code.value);
     const m = $('toolList').querySelector('.thint:nth-of-type(2)') || impMsg;
-    m.textContent = r.done.length ? 'Diimpor: ' + r.done.join(', ') + '.' + (r.stockMsg ? ' ' + r.stockMsg : '') : 'Tidak ada komentar pahat berformat "T1 D10 ..." di 60 baris pertama.';
+    m.textContent = (r.done.length ? 'Diimpor: ' + r.done.join(', ') + '. ' : '') + r.stockMsg || 'Tidak ada komentar pahat atau stok berformat "T1 D10 ..." / "100X100X20" di 60 baris pertama.';
     if (r.done.length) tableChanged(true);
   });
   box.append(imp, impMsg);
@@ -1935,7 +1955,7 @@ function buildReport() {
   const f1 = n => n.toFixed(1), pad = (t, n) => String(t).padEnd(n);
   const L = [];
   L.push('LAPORAN VERIFIKASI PROGRAM CNC', '='.repeat(40));
-  L.push('Program   : ' + (first || '(tanpa judul)'), 'Kontroler : ' + dial, 'Benda kerja: 100 x 100 x 20 mm (simulator)', '');
+  L.push('Program   : ' + (first || '(tanpa judul)'), 'Kontroler : ' + dial, 'Benda kerja: ' + STOCK.w + ' x ' + STOCK.d + ' x ' + STOCK.t + ' mm (simulator)', '');
   const verdict = v.alarms.length ? 'GAGAL: ada alarm' : (prog.warns.length ? 'PERLU DICEK: ada peringatan' : 'LULUS: tanpa alarm dan peringatan');
   L.push('HASIL: ' + verdict, '');
   L.push('RINGKASAN', '-'.repeat(40));
@@ -1977,6 +1997,26 @@ $('btnRepSave').addEventListener('click', async () => {
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
 
+// Atur ukuran stok: batas mengikuti ragum dan jangkauan mesin. Mengembalikan true bila diterapkan.
+function setStock(w, d, t) {
+  const L = STOCK_LIMIT, ok = v => Number.isFinite(v);
+  if (![w, d, t].every(ok)) return false;
+  w = clamp(Math.round(w * 10) / 10, L.w[0], L.w[1]); d = clamp(Math.round(d * 10) / 10, L.d[0], L.d[1]); t = clamp(Math.round(t * 10) / 10, L.t[0], L.t[1]);
+  STOCK.w = w; STOCK.d = d; STOCK.t = t; STOCK.half = w / 2;
+  buildVise(); buildStock(N);
+  $('sStock').textContent = w + '×' + d + '×' + t; $('stW').value = w; $('stD').value = d; $('stT').value = t;
+  seek(Math.min(mi, moves.length));
+  return true;
+}
+let stockTimer = 0;
+['stW', 'stD', 'stT'].forEach(id => $(id).addEventListener('input', () => {
+  clearTimeout(stockTimer);
+  stockTimer = setTimeout(() => {
+    const w = parseFloat($('stW').value), d = parseFloat($('stD').value), t = parseFloat($('stT').value);
+    if (setStock(w, d, t)) { hlLine = -2; loadProgram(code.value, $('dialect').value); }
+  }, 500);
+}));
+
 // Baca daftar pahat dan ukuran stok dari komentar header, mis. "(T1 D=10. ENDMILL / T3 D=6. BOR)"
 function parseHeaderInfo(text) {
   const comments = [];
@@ -2010,8 +2050,13 @@ function importToolsFromText(text) {
     const box = $('toolList'); box.textContent = ''; delete box.dataset.built; renderToolList(); setToolVisual(cur.tool);
   }
   let stockMsg = '';
-  if (info.stock && (Math.abs(info.stock[0] - 100) > 0.01 || Math.abs(info.stock[1] - 100) > 0.01 || Math.abs(info.stock[2] - 20) > 0.01))
-    stockMsg = 'Stok di komentar ' + info.stock.join('×') + ' mm berbeda dari stok simulator 100×100×20 mm, ukuran stok belum bisa diubah.';
+  if (info.stock) {
+    const [w, d, t] = info.stock, L = STOCK_LIMIT;
+    if (w === STOCK.w && d === STOCK.d && t === STOCK.t) stockMsg = '';
+    else if (w < L.w[0] || w > L.w[1] || d < L.d[0] || d > L.d[1] || t < L.t[0] || t > L.t[1])
+      stockMsg = 'Stok di komentar ' + w + '×' + d + '×' + t + ' mm di luar batas simulator (P dan L 20–140, T 5–35), stok tidak diubah.';
+    else { setStock(w, d, t); stockMsg = 'Stok diatur ke ' + w + '×' + d + '×' + t + ' mm sesuai komentar.'; }
+  }
   return { done, stockMsg };
 }
 
