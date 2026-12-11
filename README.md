@@ -13,4 +13,6 @@ Buka `index.html` di browser (butuh internet untuk memuat Three.js dari CDN).
 
 **Kompensasi radius pahat (FANUC):** `G41` (kiri) / `G42` (kanan) dengan `D..` (radius dari pahat, atau `G10 L12 P.. R..` untuk geometri dan `G10 L13 P.. R..` untuk aus), `G40` untuk batal. Startup/cancel tipe A, sudut dalam dipangkas (perpotongan garis/busur), sudut luar diberi busur radius pahat, peringatan bila terjadi gouge atau G40 hilang. Kontur terprogram ditampilkan sebagai garis kuning terang di samping lintasan pusat pahat. Batasan: bidang XY (G17), tanpa lead-in/out otomatis, siklus G81–G83 dan M6 membatalkan kompensasi.
 
+**Tabel offset (tab Pahat):** diameter, panjang sebenarnya (L), offset H di kontroler, dan aus radius per pahat, bisa ditambah sampai T24, plus offset benda kerja G54–G59. `G43 Hn` / `G49` (FANUC; di SIEMENS panjang aktif otomatis), `G53` (koordinat mesin), `G10 L2 Pn` (set offset benda kerja), `G10 L10` (geometri H). Bila H ≠ L, ujung pahat bergeser sebesar selisihnya, jadi salah offset kelihatan sebagai tabrakan atau udara. Contoh program bergaya post CAM (nomor N, `G91.1`, `G41` dengan busur `R`, `G83`) dan uji offset G55/G53 tersedia di menu contoh.
+
 Belum didukung: kompensasi radius G41/G42, R-parameter Siemens, sumbu rotari (5-axis), bubut. Variabel kosong (vacant) dianggap 0.
