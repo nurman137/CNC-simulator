@@ -160,6 +160,85 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
 .alarm button{margin-left:auto;background:#ff5c5c;border:0;border-radius:8px;padding:5px 12px;color:#2a0707;font-weight:700;cursor:pointer}
 .fatal{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:30px;color:var(--muted)}
 
+/* ---------- Panel kontroler virtual ---------- */
+#ctl{background:var(--surface);min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}
+main.dock-right{grid-template-columns:minmax(300px,360px) minmax(0,1fr) minmax(360px,420px)}
+main.dock-bottom{grid-template-columns:minmax(300px,360px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+main.dock-bottom #side{grid-row:1 / span 2}
+main.dock-bottom #ctl{grid-column:2;border-top:1px solid var(--line)}
+main.dock-right #ctl{border-left:1px solid var(--line);overflow:auto}
+main.dock-off #ctl{display:none}
+.chead{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--surface-2);flex-wrap:wrap}
+.chead b{font-size:13px;letter-spacing:.4px}
+.csub{color:var(--muted);font-size:12px;margin-right:auto}
+.dock{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px}
+.dock button{background:none;border:0;border-radius:6px;padding:3px 9px;cursor:pointer;color:var(--muted);font-size:12px;font-weight:600}
+.dock button.on{background:rgba(61,214,196,.16);color:var(--accent)}
+.cbody{display:grid;gap:12px;padding:12px;min-height:0;align-content:start}
+main.dock-bottom .cbody{grid-template-columns:minmax(280px,.9fr) minmax(540px,1.5fr);overflow:auto}
+main.dock-bottom .cscr{min-height:0;height:100%}
+main.dock-bottom .ckeys{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
+main.dock-bottom .ckeys>.kjog{grid-column:2;grid-row:1 / span 4}
+main.dock-bottom .ckeys>*:not(.kjog){grid-column:1}
+.cscr{--sbg:#10223a;--sfg:#e8f1ff;--sac:#ffe45c;--sbar:#1f3b63;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;border:3px solid #05080b;background:var(--sbg);color:var(--sfg);font-family:var(--mono);font-size:12px;min-height:270px;box-shadow:inset 0 0 40px rgba(0,0,0,.45),0 0 0 1px #26323d}
+#ctl[data-ctl=siemens] .cscr{--sbg:#1b2a38;--sfg:#e6edf4;--sac:#4cc2ff;--sbar:#2a4a66}
+#ctl[data-ctl=mazak] .cscr{--sbg:#08162b;--sfg:#d6ffe0;--sac:#7dffb0;--sbar:#12335a}
+.cbar{display:flex;justify-content:space-between;gap:8px;padding:4px 8px;background:var(--sbar);font-weight:600;letter-spacing:.5px}
+.cbar #cRun{padding:0 8px;border-radius:3px;background:#2a3b4d}
+.cbar #cRun.run{background:#1f8f4e;color:#fff}.cbar #cRun.hold{background:#b8860b;color:#fff}.cbar #cRun.alm{background:#c0392b;color:#fff;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.45}}
+.cmain{flex:1;min-height:0;padding:8px 10px;overflow:auto}
+.pg{display:none}.pg.on{display:block}
+.ptab{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.ptab th{font-weight:500;color:var(--sac);text-align:right;padding:2px 4px;font-size:11px}
+.ptab tbody th{text-align:left;font-size:15px}
+.ptab td{text-align:right;padding:3px 4px;font-size:15px}
+.pinfo{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,.15)}
+.pinfo b{color:var(--sac);font-weight:500}
+.pblk{margin-top:6px;color:#b9c8d8;white-space:pre-wrap;word-break:break-all;min-height:2.6em}
+.prow{display:grid;grid-template-columns:34px 1fr;gap:6px;padding:1px 4px;cursor:pointer;border-radius:2px;white-space:pre}
+.prow:hover{background:rgba(255,255,255,.1)}
+.prow i{font-style:normal;color:#7e93a8;text-align:right}
+.prow.cur{background:var(--sac);color:#08121c}.prow.cur i{color:#08121c}
+.otab{width:100%;border-collapse:collapse}
+.otab th{color:var(--sac);font-weight:500;font-size:11px;text-align:right;padding:2px 3px}
+.otab td{padding:1px 2px;text-align:right}
+.otab td:first-child,.otab th:first-child{text-align:left;cursor:pointer}
+.otab tr.cur td:first-child{color:var(--sac)}
+.otab input{width:100%;min-width:42px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.18);border-radius:3px;color:inherit;font:inherit;padding:1px 3px;text-align:right}
+.ohead{color:var(--sac);margin:8px 0 2px;font-size:11px}
+.csoft{display:flex;gap:3px;padding:4px;background:#05080b}
+.csoft button{flex:1;background:#2d3a47;border:0;border-radius:4px;color:#cfd9e3;padding:5px 2px;font:600 11px var(--mono);cursor:pointer}
+.csoft button.on{background:var(--sac);color:#08121c}
+.csoft button:hover{filter:brightness(1.2)}
+.csoft .nav{flex:0 0 34px}
+.ckeys{display:flex;flex-direction:column;gap:10px}
+.krow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg2{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+.seg2 button{background:none;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--muted);font-weight:700;font-size:12px}
+.seg2 button.on{background:rgba(61,214,196,.2);color:var(--accent)}
+.kb{border:1px solid #2a3846;background:#17212b;border-radius:8px;padding:9px 10px;cursor:pointer;font-weight:700;font-size:12px;letter-spacing:.3px;color:#cfdae5;flex:1;min-width:84px}
+.kb:hover{background:#1d2a36}
+.kb.go{border-color:#1f8f4e;color:#7df0ab}.kb.go.on{background:#1f8f4e;color:#fff;box-shadow:0 0 14px rgba(62,224,143,.5)}
+.kb.hold{border-color:#b8860b;color:#ffcf5a}.kb.hold.on{background:#b8860b;color:#fff;box-shadow:0 0 14px rgba(255,176,46,.45)}
+.kb.rst{border-color:#a8362b;color:#ff9a8f}
+.kb.sbk.on,.kb.tog.on{background:rgba(61,214,196,.2);border-color:var(--accent);color:var(--accent)}
+.kovr{display:grid;gap:6px}
+.ov{display:grid;grid-template-columns:64px 1fr;gap:8px;align-items:center;font-size:11.5px;color:var(--muted);font-weight:600;letter-spacing:.4px}
+.ov .st{display:flex;align-items:center;gap:6px}
+.ov button{background:#17212b;border:1px solid #2a3846;border-radius:6px;color:var(--text);cursor:pointer;min-width:30px;padding:4px 8px;font-weight:700}
+.ov button.on{background:rgba(61,214,196,.2);border-color:var(--accent);color:var(--accent)}
+.ov output{min-width:48px;text-align:center;font-family:var(--mono);color:var(--text)}
+.kjog{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2)}
+.kjog.off{opacity:.45;pointer-events:none}
+.jtitle{font-size:11.5px;color:var(--muted);font-weight:600;letter-spacing:.4px}
+.jpad{display:grid;grid-template-columns:repeat(4,56px);grid-auto-rows:42px;gap:6px;justify-content:start}
+.jpad button{background:#17212b;border:1px solid #2a3846;border-radius:8px;color:var(--text);font-weight:700;cursor:pointer;touch-action:none;user-select:none}
+.jpad button:active,.jpad button.on{background:rgba(61,214,196,.25);border-color:var(--accent)}
+.jpad .z{border-color:#3a5a8a}
+#kTool{max-width:120px}
+.chint{color:var(--muted);font-size:11.5px;min-height:1.3em}
+@media (max-width:900px){main.dock-right,main.dock-bottom{grid-template-columns:1fr;grid-template-rows:none}main.dock-bottom #side{grid-row:auto}main.dock-bottom #ctl{grid-column:auto}main.dock-bottom .cbody{grid-template-columns:1fr}#ctl{order:2}}
 @media (max-width:900px){
   body{overflow:auto}
   #app{height:auto;min-height:100%}
@@ -201,11 +280,12 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
         <select id="sample"></select>
       </label>
       <button class="btn" id="btnOpen" type="button">Buka file .nc</button>
+      <button class="btn" id="btnCtl" type="button" title="Tampilkan atau sembunyikan panel kontroler">Kontroler</button>
       <input id="file" type="file" accept=".nc,.txt,.gcode,.ngc,.tap,.mpf,.cnc" hidden>
     </div>
   </header>
 
-  <main>
+  <main class="dock-bottom">
     <aside id="side">
       <div class="tabs" role="tablist">
         <button class="tab" role="tab" aria-selected="true" data-tab="prog" id="t-prog">Program</button>
@@ -300,6 +380,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
         <label class="sl grow">Progres<b id="timeLbl">0:00 / 0:00</b><input id="prog" type="range" min="0" max="1000" value="0" aria-label="Progres program"></label>
       </div>
     </section>
+    <section id="ctl" data-ctl="fanuc" aria-label="Panel kontroler virtual"></section>
   </main>
 </div>
 
@@ -388,8 +469,9 @@ function parseProgram(src, dialect) {
     const len = Math.hypot(x - st.x, y - st.y, z - st.z);
     if (len < 1e-9) return;
     lintMove(kind, x, y, z);
+    const o = curOff(false);
     moves.push({ kind, line: ln, x0: st.x, y0: st.y, z0: st.z, x1: x, y1: y, z1: z,
-      f: kind === 'rapid' ? RAPID : f, len, tool: st.tool, rpm: st.rpm, spin: st.spin, comp: st.comp });
+      f: kind === 'rapid' ? RAPID : f, len, tool: st.tool, rpm: st.rpm, spin: st.spin, comp: st.comp, wcs: st.wcs, ox: o.x, oy: o.y, oz: o.z });
     st.x = x; st.y = y; st.z = z;
   };
   const evtRaw = (kind, dur, extra) => {
@@ -2134,6 +2216,7 @@ function stamp(x, y, z, T) {
   if (j0 < G.dj0) G.dj0 = j0; if (j1 > G.dj1) G.dj1 = j1; if (i0 < G.di0) G.di0 = i0; if (i1 > G.di1) G.di1 = i1;
   return rem * csx * csy;
 }
+const atLine = l => l >= 0 ? ' pada baris ' + (l + 1) : ' (mode JOG)';
 function cutSegment(m, p0, p1, fast) {
   const T = TOOLS[m.tool] || TOOLS[1], dist = p1 - p0; if (dist <= 0) return 0;
   const step = G.cs * 0.7, n = Math.max(1, Math.ceil(dist / step));
@@ -2145,8 +2228,8 @@ function cutSegment(m, p0, p1, fast) {
     if (v > 0) {
       total += v; G.removed += v;
       if (!fast && v > 1e-4) {
-        if (m.kind === 'rapid') { raise('G0 (rapid) menabrak material pada baris ' + (m.line + 1), m.line); break; }
-        if (!m.spin) { raise('Pahat memotong tanpa spindel berputar, baris ' + (m.line + 1), m.line); break; }
+        if (m.kind === 'rapid') { raise('G0 (rapid) menabrak material' + atLine(m.line), m.line); break; }
+        if (!m.spin) { raise('Pahat memotong tanpa spindel berputar' + atLine(m.line), m.line); break; }
       }
     }
   }
@@ -2293,7 +2376,9 @@ function advance(dt) {
     if (m.kind === 'feed' || m.kind === 'rapid') {
       if (cur.tool !== m.tool) setTool(m.tool);
       cur.f = m.f;
-      const v = m.f / 60, need = (m.len - dist) / v; let d1;
+      const v = m.f / 60 * (m.kind === 'rapid' ? cm.rapid : cm.feed) / 100;
+      if (v <= 1e-9) break;                                            // override 0%: mesin berhenti
+      const need = (m.len - dist) / v; let d1;
       if (need <= budget) { d1 = m.len; budget -= need; } else { d1 = dist + budget * v; budget = 0; }
       frameRemoved += cutSegment(m, dist, d1, false);
       dist = d1;
@@ -2326,6 +2411,7 @@ function setText(id, v) { if (hudCache[id] !== v) { hudCache[id] = v; $(id).text
 function setStatus() {
   let cls = '', txt = 'Siap';
   if (alarm) { cls = 'alarm'; txt = 'ALARM'; }
+  else if (cm.mode === 'jog') { cls = cm.jogging ? 'run' : ''; txt = 'JOG'; }
   else if (cur.kind === 'done') { cls = 'done'; txt = 'Program selesai'; }
   else if (cur.kind === 'stop') { cls = 'tool'; txt = 'Berhenti (M0)'; }
   else if (!playing) { txt = mi === 0 && dist === 0 ? 'Siap' : 'Dijeda'; }
@@ -2341,7 +2427,7 @@ function setStatus() {
 function updateHud() {
   setText('dx', fmt3(cur.x)); setText('dy', fmt3(cur.y)); setText('dz', fmt3(cur.z));
   setText('df', cur.kind === 'idle' || cur.kind === 'done' ? '0' : String(Math.round(cur.f)));
-  setText('ds', cur.spin ? String(Math.round(cur.rpm)) : '0');
+  setText('ds', cur.spin ? String(Math.round(cur.rpm * cm.spin / 100)) : '0');
   setText('dt', 'T' + cur.tool);
   setText('dn', cur.line >= 0 ? String(cur.line + 1) : '–');
   setStatus();
@@ -2634,11 +2720,13 @@ document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () =>
 
 // Transport
 function togglePlay() {
+  if (cm.mode === 'jog') setMode('auto');
   if (alarm) return;
   if (mi >= moves.length) seek(0);
   playing = !playing; stepMode = false; updatePlayIcon();
 }
 function stepOnce() {
+  if (cm.mode === 'jog') setMode('auto');
   if (alarm) return; if (mi >= moves.length) seek(0);
   stepLine = moves[mi].line; stepMode = true; playing = true; updatePlayIcon();
 }
@@ -2699,14 +2787,210 @@ function resize() {
 new ResizeObserver(resize).observe(view); window.addEventListener('resize', resize);
 
 /* ===================================================================
+   Panel kontroler virtual: layar (posisi, program, offset, alarm) dan tombol yang menggerakkan mesin
+   =================================================================== */
+const CTLS = {
+  fanuc: { name: 'FANUC Series 0i-MF', soft: ['POS', 'PROG', 'OFFSET', 'ALARM'], hdr: ['ABSOLUTE', 'MACHINE', 'DIST TO GO'], auto: 'MEM' },
+  siemens: { name: 'SINUMERIK 840D sl', soft: ['MACHINE', 'PROGRAM', 'OFFSET', 'DIAGNOSIS'], hdr: ['WCS', 'MCS', 'REST'], auto: 'AUTO' },
+  mazak: { name: 'MAZAK SmoothG (ISO)', soft: ['POSITION', 'PROGRAM', 'TOOL DATA', 'ALARM'], hdr: ['WORK', 'MACHINE', 'DTG'], auto: 'MEMORY' }
+};
+const cm = { mode: 'auto', page: 0, sbk: false, feed: 100, rapid: 100, spin: 100, inc: 'cont', held: {}, tgt: null, prgBase: null, jogging: false };
+const JOG_F = 3000, JOG_LIM = { x: [-230, 230], y: [-230, 230], z: [-43, 150] };
+const ctl = $('ctl'), mainEl = document.querySelector('main');
+ctl.innerHTML = '<div class="chead"><b id="cName"></b><span class="csub">Panel kontroler virtual</span><div class="dock" id="dockSeg"><button data-dock="right">Kanan</button><button data-dock="bottom">Bawah</button><button data-dock="off">Tutup</button></div></div>' +
+'<div class="cbody"><div class="cscr"><div class="cbar"><span id="cMode"></span><span id="cPage"></span><span id="cRun"></span></div><div class="cmain">' +
+'<div class="pg on" id="pg0"><table class="ptab"><thead><tr><th></th><th id="hA"></th><th id="hM"></th><th id="hD"></th></tr></thead><tbody>' +
+['X', 'Y', 'Z'].map(a => '<tr><th>' + a + '</th><td id="pA' + a + '"></td><td id="pM' + a + '"></td><td id="pD' + a + '"></td></tr>').join('') +
+'</tbody></table><div class="pinfo"><span>F <b id="pF"></b></span><span>S <b id="pS"></b></span><span>T <b id="pT"></b></span><span id="pW"></span><span>BARIS <b id="pL"></b></span></div><div class="pblk" id="pB"></div></div>' +
+'<div class="pg" id="pg1"></div><div class="pg" id="pg2"></div><div class="pg" id="pg3"></div></div><div class="csoft" id="cSoft"></div></div>' +
+'<div class="ckeys"><div class="krow"><div class="seg2" id="kMode"><button data-m="auto" class="on">AUTO</button><button data-m="jog">JOG</button></div><button class="kb sbk tog" id="kSbk" type="button">SINGLE BLOCK</button></div>' +
+'<div class="krow"><button class="kb go" id="kStart" type="button">CYCLE START</button><button class="kb hold" id="kHold" type="button">FEED HOLD</button><button class="kb rst" id="kRst" type="button">RESET</button></div>' +
+'<div class="kovr"><div class="ov"><span>FEED</span><div class="st"><button data-o="feed" data-d="-10" type="button">−</button><output id="oFeed"></output><button data-o="feed" data-d="10" type="button">+</button></div></div>' +
+'<div class="ov"><span>RAPID</span><div class="st" id="oRap"><button data-r="0" type="button">F0</button><button data-r="25" type="button">25%</button><button data-r="50" type="button">50%</button><button data-r="100" type="button">100%</button></div></div>' +
+'<div class="ov"><span>SPINDLE</span><div class="st"><button data-o="spin" data-d="-10" type="button">−</button><output id="oSpin"></output><button data-o="spin" data-d="10" type="button">+</button></div></div></div>' +
+'<div class="kjog off" id="kJog"><div class="jtitle" id="jTitle">JOG (pindah ke mode JOG untuk menggerakkan mesin)</div><div class="krow"><div class="seg2" id="kInc"><button data-i="cont" class="on">CONT</button><button data-i="0.1">0.1</button><button data-i="1">1</button><button data-i="10">10</button></div></div>' +
+'<div class="jpad"><i></i><button data-ax="y" data-s="1">Y+</button><i></i><button class="z" data-ax="z" data-s="1">Z+</button><button data-ax="x" data-s="-1">X−</button><button id="kHome" type="button">HOME</button><button data-ax="x" data-s="1">X+</button><i></i><i></i><button data-ax="y" data-s="-1">Y−</button><i></i><button class="z" data-ax="z" data-s="-1">Z−</button></div>' +
+'<div class="krow"><button class="kb tog" id="kSpOn" type="button">SPINDEL CW</button><button class="kb" id="kSpOff" type="button">SPINDEL STOP</button><select id="kTool" aria-label="Pilih pahat"></select></div></div>' +
+'<div class="chint" id="cHint"></div></div></div>';
+
+let ctlKind = 'fanuc', lastO = { x: 0, y: 0, z: 0, w: 54 }, lastPrg = '', lastCodeStr = null, lastAlm = '', ofsBuilt = false, ctlT = 0, jogSpinRpm = 3000;
+const hint = t => { $('cHint').textContent = t || ''; };
+function setDock(d) {
+  mainEl.classList.remove('dock-right', 'dock-bottom', 'dock-off'); mainEl.classList.add('dock-' + d);
+  document.querySelectorAll('#dockSeg button').forEach(b => b.classList.toggle('on', b.dataset.dock === d));
+  $('btnCtl').classList.toggle('on', d !== 'off'); resize();
+}
+document.querySelectorAll('#dockSeg button').forEach(b => b.addEventListener('click', () => setDock(b.dataset.dock)));
+$('btnCtl').addEventListener('click', () => { const off = mainEl.classList.contains('dock-off'); setDock(off ? (window.innerWidth >= 1360 ? 'right' : 'bottom') : 'off'); });
+
+function applyKind() {
+  const k = $('dialect').value; ctlKind = CTLS[k] ? k : 'fanuc'; ctl.dataset.ctl = ctlKind;
+  const c = CTLS[ctlKind]; $('cName').textContent = c.name;
+  $('hA').textContent = c.hdr[0]; $('hM').textContent = c.hdr[1]; $('hD').textContent = c.hdr[2];
+  const soft = $('cSoft'); soft.textContent = '';
+  c.soft.forEach((t, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.dataset.p = i; b.addEventListener('click', () => setPage(i)); soft.appendChild(b); });
+  [['▲', -8], ['▼', 8]].forEach(([t, d]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'nav'; b.textContent = t; b.title = 'Gulir program'; b.addEventListener('click', () => { const n = code.value.split('\n').length; cm.prgBase = clamp((cm.prgBase === null ? Math.max(0, cur.line - 4) : cm.prgBase) + d, 0, Math.max(0, n - 1)); lastPrg = ''; if (cm.page !== 1) setPage(1); }); soft.appendChild(b); });
+  setPage(cm.page);
+}
+function setPage(i) {
+  cm.page = i;
+  document.querySelectorAll('#cSoft button[data-p]').forEach(b => b.classList.toggle('on', +b.dataset.p === i));
+  for (let k = 0; k < 4; k++) $('pg' + k).classList.toggle('on', k === i);
+  if (i === 2) buildOfs(); if (i === 1) { lastPrg = ''; }
+}
+$('dialect').addEventListener('change', () => { applyKind(); ofsBuilt = false; });
+
+// halaman OFFSET: tabel pahat dan WCS yang bisa diedit (mengubah mesin langsung)
+function buildOfs() {
+  const box = $('pg2'); box.textContent = '';
+  const t = document.createElement('table'); t.className = 'otab';
+  t.innerHTML = '<thead><tr><th>T</th><th>Ø</th><th>L</th><th>H</th><th>AUS</th></tr></thead>';
+  const tb = document.createElement('tbody');
+  Object.keys(TOOLS).forEach(k => {
+    const T = TOOLS[k], r = document.createElement('tr'); r.dataset.t = k;
+    const c0 = document.createElement('td'); c0.textContent = 'T' + k; c0.title = 'Klik (mode JOG) untuk memasang pahat ini'; c0.addEventListener('click', () => { if (cm.mode === 'jog') { setTool(+k); $('kTool').value = k; } else hint('Pilih pahat hanya di mode JOG.'); });
+    r.appendChild(c0);
+    [['d', 0.5, 0.5], ['L', 0.1], ['H', 0.1], ['wear', 0.01]].forEach(([key, st, min]) => { const td = document.createElement('td'); td.appendChild(numInput(T, key, st, key === 'd', min)); r.appendChild(td); });
+    tb.appendChild(r);
+  });
+  t.appendChild(tb); box.appendChild(t);
+  const h = document.createElement('div'); h.className = 'ohead'; h.textContent = 'OFFSET BENDA KERJA (koordinat mesin)'; box.appendChild(h);
+  const w = document.createElement('table'); w.className = 'otab'; w.innerHTML = '<thead><tr><th></th><th>X</th><th>Y</th><th>Z</th></tr></thead>';
+  const wb = document.createElement('tbody');
+  for (const k in WCS) { const r = document.createElement('tr'); r.dataset.w = k; const c0 = document.createElement('td'); c0.textContent = 'G' + k; r.appendChild(c0); ['x', 'y', 'z'].forEach(a => { const td = document.createElement('td'); td.appendChild(numInput(WCS[k], a, 0.1, false)); r.appendChild(td); }); wb.appendChild(r); }
+  w.appendChild(wb); box.appendChild(w); ofsBuilt = true;
+}
+
+// tombol utama
+function setMode(m) {
+  if (cm.mode === m) return;
+  if (m === 'jog') { playing = false; stepMode = false; updatePlayIcon(); cm.mode = 'jog'; hint('JOG: tahan tombol sumbu untuk menggerakkan mesin. Spindel manual lewat SPINDEL CW.'); }
+  else { cm.mode = 'auto'; cm.held = {}; cm.tgt = null; seek(mi); hint('Kembali ke posisi program. Potongan manual dihapus.'); }
+  syncKeys();
+}
+document.querySelectorAll('#kMode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m)));
+$('kStart').addEventListener('click', () => {
+  if (cm.mode !== 'auto') { hint('CYCLE START hanya di mode AUTO.'); return; }
+  if (alarm) { hint('Ada alarm. Tekan RESET.'); return; }
+  if (cm.sbk) { stepOnce(); return; }
+  if (mi >= moves.length) seek(0);
+  playing = true; stepMode = false; updatePlayIcon(); hint('');
+});
+$('kHold').addEventListener('click', () => { if (playing) { playing = false; stepMode = false; updatePlayIcon(); } });
+$('kRst').addEventListener('click', () => { cm.held = {}; cm.tgt = null; hint(''); seek(0); });
+$('kSbk').addEventListener('click', () => { cm.sbk = !cm.sbk; syncKeys(); });
+document.querySelectorAll('.ov button[data-o]').forEach(b => b.addEventListener('click', () => { const k = b.dataset.o; cm[k] = clamp(cm[k] + +b.dataset.d, k === 'spin' ? 50 : 0, k === 'spin' ? 120 : 150); syncKeys(); }));
+document.querySelectorAll('#oRap button').forEach(b => b.addEventListener('click', () => { cm.rapid = +b.dataset.r; syncKeys(); }));
+document.querySelectorAll('#kInc button').forEach(b => b.addEventListener('click', () => { cm.inc = b.dataset.i; syncKeys(); }));
+$('kSpOn').addEventListener('click', () => { if (cm.mode !== 'jog') return; cur.spin = true; cur.rpm = cur.rpm || jogSpinRpm; syncKeys(); });
+$('kSpOff').addEventListener('click', () => { if (cm.mode !== 'jog') return; cur.spin = false; syncKeys(); });
+$('kTool').addEventListener('change', () => { if (cm.mode === 'jog') setTool(+$('kTool').value); });
+// sumbu: tahan (CONT) atau ketuk (increment)
+document.querySelectorAll('.jpad button[data-ax]').forEach(b => {
+  const ax = b.dataset.ax, s = +b.dataset.s;
+  b.addEventListener('pointerdown', e => {
+    if (cm.mode !== 'jog' || alarm) return; e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) {}
+    if (cm.inc === 'cont') { cm.held[ax] = s; b.classList.add('on'); }
+    else { const t = cm.tgt || { x: cur.x, y: cur.y, z: cur.z }; t[ax] = clamp(t[ax] + s * +cm.inc, JOG_LIM[ax][0], JOG_LIM[ax][1]); cm.tgt = t; }
+  });
+  const up = () => { if (cm.held[ax]) { delete cm.held[ax]; b.classList.remove('on'); } };
+  b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+});
+$('kHome').addEventListener('click', () => { if (cm.mode === 'jog' && !alarm) cm.tgt = { x: HOME.x, y: Math.max(HOME.y, -230), z: HOME.z }; });
+
+function jogTick(dt) {
+  const ov = cm.feed / 100; let moved = false;
+  const rate = JOG_F / 60 * Math.max(0.1, ov) * dt;
+  let nx = cur.x, ny = cur.y, nz = cur.z;
+  const hd = cm.held;
+  if (hd.x) nx += hd.x * rate; if (hd.y) ny += hd.y * rate; if (hd.z) nz += hd.z * rate;
+  if (cm.tgt) {
+    const t = cm.tgt, dx = t.x - nx, dy = t.y - ny, dz = t.z - nz, d = Math.hypot(dx, dy, dz), step = rate * 2;
+    if (d <= step) { nx = t.x; ny = t.y; nz = t.z; cm.tgt = null; } else { nx += dx / d * step; ny += dy / d * step; nz += dz / d * step; }
+  }
+  nx = clamp(nx, JOG_LIM.x[0], JOG_LIM.x[1]); ny = clamp(ny, JOG_LIM.y[0], JOG_LIM.y[1]); nz = clamp(nz, JOG_LIM.z[0], JOG_LIM.z[1]);
+  const len = Math.hypot(nx - cur.x, ny - cur.y, nz - cur.z);
+  if (len > 1e-6) {
+    const m = { kind: 'feed', line: -1, x0: cur.x, y0: cur.y, z0: cur.z, x1: nx, y1: ny, z1: nz, len, tool: cur.tool, spin: cur.spin };
+    frameRemoved += cutSegment(m, 0, len, false);
+    if (!alarm) setPose(nx, ny, nz);
+    cur.kind = 'feed'; cur.f = JOG_F * ov; moved = true;
+    if (showChips && frameRemoved > 0.05) emitChips(cur.x, cur.y, cur.z, Math.min(14, Math.ceil(frameRemoved * 0.5)), TOOLS[cur.tool].d / 2);
+  } else if (cur.kind === 'feed') { cur.kind = 'idle'; cur.f = 0; }
+  cm.jogging = moved;
+  if (cur.spin && !alarm) spinAngle += Math.min(0.55, (cur.rpm || jogSpinRpm) * cm.spin / 100 / 60 * Math.PI * 2 * dt);
+  toolSpin.rotation.z = spinAngle;
+}
+
+function syncKeys() {
+  document.querySelectorAll('#kMode button').forEach(b => b.classList.toggle('on', b.dataset.m === cm.mode));
+  $('kSbk').classList.toggle('on', cm.sbk);
+  $('oFeed').textContent = cm.feed + '%'; $('oSpin').textContent = cm.spin + '%';
+  document.querySelectorAll('#oRap button').forEach(b => b.classList.toggle('on', +b.dataset.r === cm.rapid));
+  document.querySelectorAll('#kInc button').forEach(b => b.classList.toggle('on', b.dataset.i === cm.inc));
+  $('kJog').classList.toggle('off', cm.mode !== 'jog');
+  $('jTitle').textContent = cm.mode === 'jog' ? 'JOG: tahan tombol sumbu (CONT) atau ketuk untuk langkah' : 'JOG (pindah ke mode JOG untuk menggerakkan mesin)';
+  $('kSpOn').classList.toggle('on', cm.mode === 'jog' && cur.spin);
+  const tl = $('kTool'), keys = Object.keys(TOOLS);
+  if (tl.options.length !== keys.length) { tl.textContent = ''; keys.forEach(k => { const o = document.createElement('option'); o.value = k; o.textContent = 'T' + k + ' Ø' + TOOLS[k].d; tl.appendChild(o); }); }
+  tl.value = String(cur.tool);
+}
+
+function ctlTick() {
+  const c = CTLS[ctlKind];
+  const mv = moves[Math.min(mi, moves.length - 1)];
+  if (mv && mv.ox !== undefined) lastO = { x: mv.ox, y: mv.oy, z: mv.oz, w: mv.wcs };
+  const run = alarm ? ['ALARM', 'alm'] : cm.mode === 'jog' ? [cm.jogging ? 'JOG' : 'READY', cm.jogging ? 'run' : ''] : playing ? ['RUN', 'run'] : cur.kind === 'done' ? ['END', ''] : cur.kind === 'stop' ? ['M0 STOP', 'hold'] : mi > 0 || dist > 0 ? ['HOLD', 'hold'] : ['READY', ''];
+  setText('cMode', cm.mode === 'jog' ? 'JOG' : c.auto + (cm.sbk ? ' · SBK' : ''));
+  setText('cPage', c.soft[cm.page]); setText('cRun', run[0]); $('cRun').className = run[1];
+  $('kStart').classList.toggle('on', playing && cm.mode === 'auto'); $('kHold').classList.toggle('on', !playing && cm.mode === 'auto' && (mi > 0 || dist > 0) && cur.kind !== 'done' && !alarm);
+  if (cm.mode === 'jog') $('kSpOn').classList.toggle('on', !!cur.spin);
+  if (cm.page === 0) {
+    const L = { x: cur.x, y: cur.y, z: cur.z }, O = { x: lastO.x, y: lastO.y, z: lastO.z };
+    const inDtg = cm.mode === 'auto' && mv && (mv.kind === 'feed' || mv.kind === 'rapid') && mi < moves.length;
+    ['x', 'y', 'z'].forEach(a => {
+      const A = a.toUpperCase();
+      setText('pA' + A, fmt3(L[a] - O[a])); setText('pM' + A, fmt3(L[a]));
+      setText('pD' + A, inDtg ? fmt3(mv[a + '1'] - L[a]) : fmt3(0));
+    });
+    const fo = cur.kind === 'rapid' ? cm.rapid : cm.feed;
+    setText('pF', cur.kind === 'idle' || cur.kind === 'done' ? '0' : String(Math.round(cur.f * (cm.mode === 'auto' ? fo / 100 : 1))));
+    setText('pS', cur.spin ? String(Math.round((cur.rpm || jogSpinRpm) * cm.spin / 100)) : '0');
+    setText('pT', 'T' + String(cur.tool).padStart(2, '0')); setText('pW', 'G' + lastO.w);
+    setText('pL', cur.line >= 0 ? String(cur.line + 1) : '–');
+    const ls = code.value.split('\n'); setText('pB', cur.line >= 0 && ls[cur.line] !== undefined ? ls[cur.line].trim() : '');
+  } else if (cm.page === 1) {
+    const ls = code.value.split('\n'), base = cm.prgBase !== null ? cm.prgBase : Math.max(0, cur.line - 4);
+    const key = base + '|' + cur.line + '|' + ls.length + '|' + code.value.length;
+    if (key !== lastPrg) {
+      lastPrg = key; const box = $('pg1'); box.textContent = '';
+      for (let i = base; i < Math.min(ls.length, base + 13); i++) {
+        const r = document.createElement('div'); r.className = 'prow' + (i === cur.line ? ' cur' : ''); const n = document.createElement('i'); n.textContent = i + 1; const tx = document.createElement('span'); tx.textContent = ls[i];
+        r.append(n, tx); r.title = 'Klik: mesin lompat ke baris ini';
+        r.addEventListener('click', () => { const idx = moves.findIndex(m => m.line >= i); if (cm.mode !== 'auto') { cm.mode = 'auto'; cm.held = {}; cm.tgt = null; } seek(idx < 0 ? moves.length : idx); cm.prgBase = null; syncKeys(); hint('Mesin dipindah ke baris ' + (i + 1) + ' (potongan dihitung ulang dari awal).'); });
+        box.appendChild(r);
+      }
+    }
+  } else if (cm.page === 2) {
+    document.querySelectorAll('#pg2 tr[data-t]').forEach(r => r.classList.toggle('cur', +r.dataset.t === cur.tool));
+    if (!ofsBuilt || document.querySelectorAll('#pg2 tr[data-t]').length !== Object.keys(TOOLS).length) buildOfs();
+  } else {
+    const msgs = []; if (alarm) msgs.push('ALARM: ' + alarm.msg);
+    (prog.warns || []).slice(0, 8).forEach(w => msgs.push('Baris ' + (w.line + 1) + ': ' + w.msg));
+    const s = msgs.join('\n'); if (s !== lastAlm) { lastAlm = s; $('pg3').textContent = ''; const d = document.createElement('div'); d.style.whiteSpace = 'pre-wrap'; d.textContent = s || 'Tidak ada alarm.'; $('pg3').appendChild(d); }
+  }
+}
+function ctlInit() { applyKind(); syncKeys(); setDock(window.innerWidth >= 1360 ? 'right' : 'bottom'); }
+
+/* ===================================================================
    Loop render
    =================================================================== */
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   frameRemoved = 0;
-  if (playing && !alarm) advance(dt);
-  if (cur.spin && playing) { spinAngle += Math.min(0.55, cur.rpm / 60 * Math.PI * 2 * dt); toolSpin.rotation.z = spinAngle; }
+  if (cm.mode === 'jog') { if (!alarm) jogTick(dt); } else if (playing && !alarm) advance(dt);
+  if (cur.spin && playing && cm.mode === 'auto') { spinAngle += Math.min(0.55, cur.rpm * cm.spin / 100 / 60 * Math.PI * 2 * dt); toolSpin.rotation.z = spinAngle; }
   collisionCheck();
   toolHolder.visible = !topMode; marker.visible = topMode;
   if (topMode) { const r = TOOLS[cur.tool].d / 2; marker.scale.set(r, r, 1); marker.position.set(cur.x, cur.y, 0.4); }
@@ -2719,19 +3003,20 @@ function frame(now) {
   }
   controls.update();
   updateHud(); updateProgress(false);
+  if (now - ctlT > 100) { ctlT = now; ctlTick(); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
 // Mulai
-renderToolList(); renderCodes();
+renderToolList(); renderCodes(); ctlInit();
 setToolVisual(1);
 buildStock(+$('res').value);
 resize();
 setProgramText(SAMPLES[0].text());
 requestAnimationFrame(frame);
 // akses uji dari luar (tidak dipakai UI)
-window.__sim = { seek, get moves() { return moves; }, get mi() { return mi; }, play: () => { playing = true; updatePlayIcon(); }, setSpeed: v => { speed = v; }, goView, parseProgram, TOOLS, setH: v => { TOOLS[1].H = v; } };
+window.__sim = { seek, get moves() { return moves; }, get mi() { return mi; }, play: () => { playing = true; updatePlayIcon(); }, setSpeed: v => { speed = v; }, goView, parseProgram, TOOLS, cm, setMode, ctlTick,  setH: v => { TOOLS[1].H = v; } };
 })();
 </script>
 </body>
