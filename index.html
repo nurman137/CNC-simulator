@@ -195,7 +195,7 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;bac
     </div>
     <div class="hctl">
       <label class="fld">Kontroler
-        <select id="dialect"><option value="fanuc">FANUC (0i / 31i)</option><option value="siemens">SIEMENS (Sinumerik)</option></select>
+        <select id="dialect"><option value="fanuc">FANUC (0i / 31i)</option><option value="siemens">SIEMENS (Sinumerik)</option><option value="mazak">MAZAK (mode EIA/ISO)</option></select>
       </label>
       <label class="fld">Contoh program
         <select id="sample"></select>
@@ -339,6 +339,11 @@ function parseProgram(src, dialect) {
   const moves = [], warns = [];
   let ln = 0;
   const warn = msg => { if (warns.length < 200) warns.push({ line: ln, msg }); };
+  if (dialect === 'mazak') {                                          // mode EIA/ISO Mazak dibaca dengan aturan yang sama seperti FANUC
+    dialect = 'fanuc';
+    const mtz = lines.findIndex(l => /^\s*(?:UNIT|PTN|MAZATROL|WPC|TPC)\b/i.test(l) || /^\s*\d+\s+(?:MAT|FIG|PTN|FCE|FIG)\b/i.test(l));
+    if (mtz >= 0 && !/\bG0?[0-3]\b/.test(src.toUpperCase())) { ln = mtz; warn('Ini terlihat seperti program MAZATROL (percakapan), bukan G-code. Simulator hanya membaca mode EIA/ISO: ekspor atau konversi ke ISO dulu.'); ln = 0; }
+  }
   const st = { x: HOME.x, y: HOME.y, z: HOME.z, abs: true, motion: 0, feed: 0, perRev: false, rpm: 0, spin: false,
     tool: 1, pend: null, r98: true, cycle: null, mcall: null, inch: false, ended: false, comp: 0, wcs: 54, lenOn: false, hn: 0, plane: 17,
     chk: true, pre: new Set(), preDone: false, inCyc: false, sawEnd: false,
@@ -1644,6 +1649,58 @@ G0 Z10
 RET
 `;
 }
+function genMazak() {
+  return `%
+O3001 (MAZAK ISO - PLAT 100X100)
+(STOK 100X100X20)
+(T1 = ENDMILL D10 L75 H75)
+(T3 = DRILL D6 L90 H90)
+G00 G17 G40 G80 G90 G94 G21
+G91 G28 Z0.
+G90
+T01 M06
+G00 G54 X-65. Y-30.
+G43 H01 Z30.
+S3500 M03
+M08
+G00 Z5.
+G01 Z-3. F600
+G41 D01 X-50. Y-20. F500
+G01 Y30.
+G02 X-40. Y40. R10.
+G01 X40.
+G02 X50. Y30. R10.
+G01 Y-30.
+G02 X40. Y-40. R10.
+G01 X-40.
+G02 X-50. Y-30. R10.
+G03 X-60. Y-20. R10.
+G40 G01 X-65. Y-30.
+G00 Z30.
+M09
+M05
+G91 G28 Z0.
+G90
+T03 M06
+G00 G54 X-25. Y-25.
+G43 H03 Z30.
+S2500 M03
+M08
+G99 G83 X-25. Y-25. Z-22. R3. Q4. F150
+X25.
+Y25.
+X-25.
+G80
+G00 Z50.
+M09
+M05
+G91 G28 Z0.
+G28 Y0.
+G90
+M30
+%
+`;
+}
 function genSieCam() {
   return ['; GAYA POST CAM SIEMENS: NAMA PAHAT, CR=, AC/IC', '; (STOK 100X100X20)', 'N10 G17 G40 G90 G94 G54', 'N20 T="ENDMILL10"', 'N30 M6', 'N40 D1',
     'N50 G0 X-60 Y0 S6000 M3', 'N60 Z5', 'N70 G1 Z-2 F300', 'N80 G41 X-40 Y0 F800', 'N90 G2 X-30 Y10 CR=10', 'N100 G3 X-20 Y20 I=AC(-20) J=AC(10)',
@@ -1672,6 +1729,7 @@ const SAMPLES = [
   { id: 'f-wcs', label: 'FANUC · Offset benda kerja G10 L2 / G55 / G53', dialect: 'fanuc', text: genWcs },
   { id: 'f-cyc', label: 'FANUC · Siklus G84 G85 G89 G76 + busur G18', dialect: 'fanuc', text: genCyc },
   { id: 'f-camb', label: 'FANUC · Gaya CAMWorks (G00/G01, M03, tanpa spasi)', dialect: 'fanuc', text: genCamB },
+  { id: 'm-iso', label: 'MAZAK · Mode ISO (G43 H, G41, G83, M06)', dialect: 'mazak', text: genMazak },
   { id: 's-cam', label: 'SIEMENS · Gaya CAM (T=nama, CR=, AC/IC)', dialect: 'siemens', text: genSieCam },
   { id: 's-adv', label: 'SIEMENS · Lanjutan (R-param, WHILE, PROC, TRANS, POCKET3/4, HOLES2)', dialect: 'siemens', text: genSieAdv },
   { id: 'f-adv', label: 'FANUC · G54.1, G92, G73, G66, G68', dialect: 'fanuc', text: genAdv },
@@ -2447,7 +2505,7 @@ function verifyRun() {
   return { alarms, removed };
 }
 function buildReport() {
-  const v = verifyRun(), s = prog.stats, dial = $('dialect').value === 'siemens' ? 'SIEMENS' : 'FANUC';
+  const v = verifyRun(), s = prog.stats, dial = ({ siemens: 'SIEMENS', mazak: 'MAZAK (ISO)' })[$('dialect').value] || 'FANUC';
   const first = (code.value.match(/^\s*(?:%\s*\n\s*)?(O\d+[^\n]*|;[^\n]*|\([^\n]*\))/m) || [, ''])[1].trim();
   const per = {};
   for (const m of moves) {
